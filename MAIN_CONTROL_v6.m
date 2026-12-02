@@ -54,6 +54,8 @@ postMeas_s = 5;                        % wait after the protocol ends
 % --- Camera window (Hikrobot, ~615 MB/s into RAM): records only around the pulses ---
 camPre_s  = 0.3;                         % camera starts this long before the protocol
 camPost_s = 0.3;                         % camera keeps running this long after the last pulse
+camFps      = 527;                     % frame rate [fps]; [] = maximum of the camera (~527)
+camExposure = 500;                     % exposure [us]; must stay below ~1e6/camFps (527 fps: <1700)
 % -> video length = camPre_s + protocol + margin + camPost_s (fixed frame count, see 1b)
 
 % --- PicoScope ---
@@ -90,6 +92,9 @@ end
 
 if runMode == "pwm" && any(Pauses(PulseCounts > 1) <= 3)
     warning('PWM pauses <= 3 ms cannot be separated from PWM off-phases in the analysis.');
+end
+if useCamera && ~isempty(camFps) && camExposure > 0.9e6 / camFps
+    warning('camExposure %d us is too long for %g fps: the camera will run slower.', camExposure, camFps);
 end
 if useCamera && (camPre_s > preMeas_s || camPost_s > postMeas_s)
     error('camPre_s / camPost_s must not exceed preMeas_s / postMeas_s.');
@@ -149,7 +154,7 @@ try
     % Step 2/4: Hikrobot camera (configured now, recording starts in Phase 1)
     if useCamera
         fprintf('Step 2/4: Preparing Hikrobot camera... ');
-        vidStruct = manage_HikrobotVideo('init', [fileName, '_video.avi'], [], false);
+        vidStruct = manage_HikrobotVideo('init', [fileName, '_video.avi'], camExposure, false, camFps);
         fprintf('OK.\n');
     else
         fprintf('Step 2/4: Camera disabled by user.\n');

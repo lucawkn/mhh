@@ -3,9 +3,10 @@ function out = manage_HikrobotVideo(cmd, varargin)
 % Hikrobot MV-CS004-10UC (USB3 Vision, Sony IMX287, global shutter).
 % Same interface as manage_DinoVideo_v5:
 %
-%  init:    out = manage_HikrobotVideo('init', fileName [, exposure_us [, startNow]])
-%           configure the camera (max frame rate / full resolution) and,
-%           unless startNow = false, start recording.
+%  init:    out = manage_HikrobotVideo('init', fileName [, exposure_us [, startNow [, fps]]])
+%           configure the camera (full resolution; frame rate = fps, or the
+%           maximum if fps is omitted/empty) and, unless startNow = false,
+%           start recording.
 %           returns out.vid and out.recordStartTime (NaT if not started)
 %           fileName = '' -> camera only, frames go to RAM, NO file or folder
 %           is created (e.g. for frame rate tests; do not use 'save' then).
@@ -51,6 +52,8 @@ function out = manage_HikrobotVideo(cmd, varargin)
                 exposure_us = varargin{2};
             end
             startNow = numel(varargin) < 3 || isempty(varargin{3}) || varargin{3};
+            targetFps = [];                        % [] = maximum frame rate
+            if numel(varargin) >= 4, targetFps = varargin{4}; end
 
             imaqreset; pause(1.5);
 
@@ -121,9 +124,15 @@ function out = manage_HikrobotVideo(cmd, varargin)
             fpsNominal = NaN;
             if isprop(src, 'AcquisitionFrameRate')
                 pinfo = propinfo(src, 'AcquisitionFrameRate');
+                fpsSet = targetFps;
                 if isnumeric(pinfo.ConstraintValue) && numel(pinfo.ConstraintValue) == 2
-                    trySet(src, 'AcquisitionFrameRate', pinfo.ConstraintValue(2));  % maximum
+                    if isempty(fpsSet)
+                        fpsSet = pinfo.ConstraintValue(2);                % maximum
+                    else
+                        fpsSet = min(max(fpsSet, pinfo.ConstraintValue(1)), pinfo.ConstraintValue(2));
+                    end
                 end
+                if ~isempty(fpsSet), trySet(src, 'AcquisitionFrameRate', fpsSet); end
                 fpsNominal = src.AcquisitionFrameRate;
             end
             if isprop(src, 'ResultingFrameRate')                % what the camera really delivers
@@ -131,12 +140,13 @@ function out = manage_HikrobotVideo(cmd, varargin)
             end
             % If the exposure (or the USB bandwidth) does not fit into one frame
             % period, the camera silently lowers its frame rate. ResultingFrameRate
-            % then drops below the data-sheet maximum -> warn.
-            fpsMaxDataSheet = 526.5;
-            if ~isnan(fpsNominal) && fpsNominal < 0.99 * fpsMaxDataSheet
-                warning(['Camera only reaches %.1f fps (max %.1f): exposure %.0f us too long ' ...
+            % then stays below the requested rate -> warn.
+            fpsWanted = 526.5;                                  % data-sheet maximum
+            if ~isempty(targetFps), fpsWanted = min(targetFps, fpsWanted); end
+            if ~isnan(fpsNominal) && fpsNominal < 0.99 * fpsWanted
+                warning(['Camera only reaches %.1f fps (requested %.1f): exposure %.0f us too long ' ...
                          'or USB bandwidth limited. Shorten the exposure.'], ...
-                        fpsNominal, fpsMaxDataSheet, exposure_us);
+                        fpsNominal, fpsWanted, exposure_us);
             end
             fprintf('\n  %dx%d, %.1f fps, exposure %.0f us\n', res(1), res(2), fpsNominal, exposure_us);
 
