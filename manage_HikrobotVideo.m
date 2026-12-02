@@ -7,6 +7,8 @@ function out = manage_HikrobotVideo(cmd, varargin)
 %           configure the camera (max frame rate / full resolution) and,
 %           unless startNow = false, start recording.
 %           returns out.vid and out.recordStartTime (NaT if not started)
+%           fileName = '' -> camera only, frames go to RAM, NO file or folder
+%           is created (e.g. for frame rate tests; do not use 'save' then).
 %  start:   t0 = manage_HikrobotVideo('start', vid [, duration_s])
 %           start a recording prepared with startNow = false, returns the
 %           start time. With duration_s the camera itself stops after
@@ -141,16 +143,24 @@ function out = manage_HikrobotVideo(cmd, varargin)
             % ---- video file -------------------------------------------------
             % Written to a LOCAL disk: the network drive (M:) only manages
             % ~48 MB/s. 'save' copies the files to Testergebnisse afterwards.
-            localDir = LOCAL_VIDEO_DIR;
-            if ~exist(localDir, 'dir'), mkdir(localDir); end
-            [~, baseName] = fileparts(finalFileName);
-            writer = VideoWriter(fullfile(localDir, [baseName '.avi']), aviProfile);
-            if ~isnan(fpsNominal), writer.FrameRate = fpsNominal; end   % correct playback speed
-            vid.DiskLogger = writer;               % the toolbox opens and closes it
+            if isempty(finalFileName)
+                % no video at all: RAM only, no VideoWriter, no folder
+                vid.LoggingMode = 'memory';
+                tsFile = ''; aviFile = '';
+            else
+                localDir = LOCAL_VIDEO_DIR;
+                if ~exist(localDir, 'dir'), mkdir(localDir); end
+                [~, baseName] = fileparts(finalFileName);
+                aviFile = fullfile(localDir, [baseName '.avi']);
+                tsFile  = fullfile(localDir, [baseName '_timestamps.mat']);
+                writer = VideoWriter(aviFile, aviProfile);
+                if ~isnan(fpsNominal), writer.FrameRate = fpsNominal; end   % correct playback speed
+                vid.DiskLogger = writer;           % the toolbox opens and closes it
+            end
 
             ud = struct('t', zeros(0,1), ...
-                        'tsFile', fullfile(localDir, [baseName '_timestamps.mat']), ...
-                        'aviFile', fullfile(localDir, [baseName '.avi']), ...
+                        'tsFile', tsFile, ...
+                        'aviFile', aviFile, ...
                         'fpsNominal', fpsNominal, 'exposure_us', exposure_us, ...
                         'pixFormat', pixFormat, ...
                         'deviceName', devName, 'resolution', res);

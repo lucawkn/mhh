@@ -37,9 +37,9 @@ for k = 1:nRuns
     fprintf('\n===== %d/%d: target %d fps =====\n', k, nRuns, targetFps(k));
     try
         % same camera configuration as in the experiment, recording not started
-        cam = manage_HikrobotVideo('init', 'fpssweep.avi', exposure_us, false);
+        % fileName '' -> RAM only: no video file, no VideoWriter, no folder
+        cam = manage_HikrobotVideo('init', '', exposure_us, false);
         vid = cam.vid;
-        vid.LoggingMode       = 'memory';   % RAM only -> no AVI file is created
         vid.FramesAcquiredFcn = '';
         src = getselectedsource(vid);
         src.AcquisitionFrameRate = targetFps(k);
