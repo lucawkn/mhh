@@ -13,9 +13,10 @@ function out = manage_HikrobotVideo(cmd, varargin)
 %           duration_s * fps frames, independent of how busy MATLAB is
 %           (at ~615 MB/s the RAM cannot hold a whole experiment).
 %           'save' then waits until this fixed-length recording is complete.
-%  save:    out = manage_HikrobotVideo('save', vid)
+%  save:    out = manage_HikrobotVideo('save', vid [, copyToResults])
 %           stop recording, returns out.StopTime and out.FrameCount
-%           (+ MeasuredFps, DroppedFrames, TimestampFile)
+%           (+ MeasuredFps, DroppedFrames, TimestampFile, LocalVideoFile).
+%           copyToResults = false skips the copy to Testergebnisse.
 %  extract: manage_HikrobotVideo('extract', videoName, Messdata)
 %           one frame per pulse OFF, synced to the Arduino master timeline
 %           via per-frame timestamps (fallback: average frame rate).
@@ -172,6 +173,7 @@ function out = manage_HikrobotVideo(cmd, varargin)
 
         case 'save'
             vidObj = varargin{1};
+            doCopy = numel(varargin) < 2 || isempty(varargin{2}) || varargin{2};
             fprintf('Hikrobot: stopping... ');
             frameCount = 0; stopTime = datetime('now');
             out.MeasuredFps = NaN; out.DroppedFrames = NaN; out.TimestampFile = '';
@@ -225,16 +227,18 @@ function out = manage_HikrobotVideo(cmd, varargin)
 
                 % copy video + timestamps to Testergebnisse (network drive);
                 % the local copy stays as a backup
-                folderName = 'Testergebnisse';
-                if ~exist(folderName, 'dir'), mkdir(folderName); end
-                fprintf('\n  copying to %s ... ', folderName);
-                tCopy = tic;
-                okV = copyfile(ud.aviFile, folderName);
-                okT = copyfile(ud.tsFile,  folderName);
-                if okV && okT
-                    fprintf('done (%.0f s).\n', toc(tCopy));
-                else
-                    warning('Copy to %s failed. Files are kept in %s.', folderName, LOCAL_VIDEO_DIR);
+                if doCopy
+                    folderName = 'Testergebnisse';
+                    if ~exist(folderName, 'dir'), mkdir(folderName); end
+                    fprintf('\n  copying to %s ... ', folderName);
+                    tCopy = tic;
+                    okV = copyfile(ud.aviFile, folderName);
+                    okT = copyfile(ud.tsFile,  folderName);
+                    if okV && okT
+                        fprintf('done (%.0f s).\n', toc(tCopy));
+                    else
+                        warning('Copy to %s failed. Files are kept in %s.', folderName, LOCAL_VIDEO_DIR);
+                    end
                 end
             end
             pause(1.0);
