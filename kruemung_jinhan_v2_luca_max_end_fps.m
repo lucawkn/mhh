@@ -19,9 +19,13 @@
 %      RMSE_end_j = sqrt( mean_i (kappa_end_i_j - kappa_end_i_1)^2 )
 %      RMSE_j     = RMSE_max_j + RMSE_end_j
 % 4. Plot: RMSE_j über der Bildrate (dazu RMSE_max_j und RMSE_end_j gestrichelt).
+% 5. Zweiter Plot: RMSE des GESAMTEN Verlaufs der mittleren Krümmung je Bildrate:
+%    die ausgedünnte Kurve wird linear zwischen ihren Frames verbunden (so wie
+%    sie geplottet würde) und an ALLEN Frames mit der Referenzkurve verglichen:
+%      RMSE_Verlauf_j = sqrt( mean_n (kappa_j(t_n) - kappa_ref(t_n))^2 )
 %    Konsole: Tabellen kappa_max_i_j, kappa_end_i_j und RMSE je Bildrate.
 %    Workspace: Matrizen kappa_max_ij / kappa_end_ij (Zeile i, Spalte j),
-%    Vektoren fps_j, rmse_max, rmse_end, rmse_sum.
+%    Vektoren fps_j, rmse_max, rmse_end, rmse_sum, rmse_curve.
 % Optional (showCurvePlots = true): pro Bildrate ein Fenster mit der Kurve und
 % den gefundenen Extrema, um die Erkennung zu kontrollieren.
 %
@@ -223,7 +227,8 @@ mean_kappa_raw_mm = meanKappaPx * pxPerMm;   % 1/px -> 1/mm
 
 nSteps = min(nSteps, ImageNummax);
 fps_j  = frameRate ./ (1:nSteps).';          % simulierte Bildraten [fps]
-res = repmat(struct('tMax', [], 'kMax', [], 'tEnd', [], 'kEnd', [], 'nOut', 0), nSteps, 1);
+res = repmat(struct('tMax', [], 'kMax', [], 'tEnd', [], 'kEnd', [], 'nOut', 0, ...
+    't', [], 'k', []), nSteps, 1);
 colMax = [0.85 0.1 0.1];   % Maximum: rot
 colMin = [0.1 0.3 0.9];    % Minimum: blau
 
@@ -239,6 +244,8 @@ for j = 1:nSteps
     res(j).tMax = tSub(iMaxE);  res(j).kMax = kSub(iMaxE);
     res(j).tEnd = tSub(iMinE);  res(j).kEnd = kSub(iMinE);
     res(j).nOut = nnz(isOutSub);
+    res(j).t = tSub;            % ganzer Verlauf (nach Ausreißerersetzung)
+    res(j).k = kSub;
 
     % --- optional: Kontrollplot der Extrema für diese Bildrate ---
     if showCurvePlots
@@ -287,6 +294,18 @@ rmse_max = sqrt(mean((kappa_max_ij - kappa_max_ij(:, 1)).^2, 1, 'omitnan')).';
 rmse_end = sqrt(mean((kappa_end_ij - kappa_end_ij(:, 1)).^2, 1, 'omitnan')).';
 rmse_sum = rmse_max + rmse_end;          % Gesamtfehler je Bildrate [1/mm]
 
+% RMSE des gesamten Verlaufs: ausgedünnte Kurve linear auf alle Referenz-Frames
+% interpolieren und mit der Referenzkurve (alle Frames) vergleichen
+kRef = res(1).k;
+rmse_curve = nan(nSteps, 1);
+for j = 1:nSteps
+    good = isfinite(res(j).k);
+    if nnz(good) >= 2
+        kInterp = interp1(res(j).t(good), res(j).k(good), tVec, 'linear');   % außerhalb -> NaN
+        rmse_curve(j) = sqrt(mean((kInterp - kRef).^2, 'omitnan'));
+    end
+end
+
 % --- Konsole ---
 fprintf('\nGauß-Filter: sigma = %.4f s, Rauschfilter: minProminence = %.3f 1/mm\n', ...
     gaussSigma_s, minProminence);
@@ -302,14 +321,14 @@ hdr = sprintf('%3s | %8s | %5s | %5s |', 'j', 'fps', 'n_max', 'n_end');
 for i = 1:nMaxRef, hdr = [hdr sprintf(' %11s', sprintf('kappa_max_%d', i))]; end %#ok<AGROW>
 hdr = [hdr ' |'];
 for i = 1:nEndRef, hdr = [hdr sprintf(' %11s', sprintf('kappa_end_%d', i))]; end %#ok<AGROW>
-hdr = [hdr sprintf(' | %8s | %8s | %8s', 'RMSE_max', 'RMSE_end', 'RMSE')];
+hdr = [hdr sprintf(' | %8s | %8s | %8s | %12s', 'RMSE_max', 'RMSE_end', 'RMSE', 'RMSE_Verlauf')];
 fprintf('\n%s\n%s\n', hdr, repmat('-', 1, numel(hdr)));
 for j = 1:nSteps
     row = sprintf('%3d | %8.1f | %5d | %5d |', j, fps_j(j), numel(res(j).kMax), numel(res(j).kEnd));
     row = [row sprintf(' %11.4f', kappa_max_ij(:, j))]; %#ok<AGROW>
     row = [row ' |']; %#ok<AGROW>
     row = [row sprintf(' %11.4f', kappa_end_ij(:, j))]; %#ok<AGROW>
-    row = [row sprintf(' | %8.4f | %8.4f | %8.4f', rmse_max(j), rmse_end(j), rmse_sum(j))]; %#ok<AGROW>
+    row = [row sprintf(' | %8.4f | %8.4f | %8.4f | %12.4f', rmse_max(j), rmse_end(j), rmse_sum(j), rmse_curve(j))]; %#ok<AGROW>
     fprintf('%s\n', row);
 end
 fprintf('(n_max / n_end = bei dieser Bildrate gefundene Anzahl; weicht sie von der Referenz ab,\n');
@@ -336,8 +355,30 @@ grid on;
 xlabel('Bildrate [fps]');
 ylabel('RMSE gegenüber allen Frames [1/mm]');
 title({sprintf('Fehler von kappa\\_max und kappa\\_end durch geringere Bildrate (Referenz %.1f fps)', fps_j(1)), ...
-    sprintf('%s', vidName)}, 'Interpreter', 'tex');
+    strrep(vidName, '_', '\_')}, 'Interpreter', 'tex');
 legend('Location', 'best');
+if nSteps > 1
+    xlim([min(fps_j) max(fps_j)] + [-0.03 0.03] * (max(fps_j) - min(fps_j)));
+end
+
+%% 7. Plot: RMSE des gesamten Krümmungsverlaufs über der Bildrate
+figure('Name', 'RMSE Verlauf über der Bildrate', 'NumberTitle', 'off');
+plot(fps_j, rmse_curve, 'o-', 'LineWidth', 2, 'MarkerSize', 8, 'Color', [0.2, 0.6, 0.3], ...
+    'MarkerFaceColor', [0.2, 0.6, 0.3]);
+for j = 1:nSteps
+    if j == 1
+        lbl = 'alle';
+    else
+        lbl = sprintf('jeder %d.', j);
+    end
+    text(fps_j(j), rmse_curve(j), lbl, 'HorizontalAlignment', 'center', ...
+        'VerticalAlignment', 'bottom', 'Margin', 6, 'FontSize', 8);
+end
+grid on;
+xlabel('Bildrate [fps]');
+ylabel('RMSE des Verlaufs gegenüber allen Frames [1/mm]');
+title({sprintf('Fehler des gesamten Krümmungsverlaufs durch geringere Bildrate (Referenz %.1f fps)', fps_j(1)), ...
+    strrep(vidName, '_', '\_')}, 'Interpreter', 'tex');
 if nSteps > 1
     xlim([min(fps_j) max(fps_j)] + [-0.03 0.03] * (max(fps_j) - min(fps_j)));
 end
