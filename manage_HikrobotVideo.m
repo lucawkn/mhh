@@ -21,12 +21,12 @@ function out = manage_HikrobotVideo(cmd, varargin)
 %           via per-frame timestamps (fallback: average frame rate).
 %
 % Camera settings (data sheet): 720 x 540, 526.5 fps max (8-bit ADC).
-% Recording format: Mono8 (grayscale, computed in the camera) in an
-% uncompressed 8-bit 'Grayscale AVI' (~205 MB/s at full speed, about
-% 12 GB per minute -> use an SSD).
-% Colour is not recorded: with BayerRG8 the gentl adaptor converts every
-% frame to RGB (3 bytes/pixel, ~615 MB/s), which the disk cannot sustain,
-% and Motion JPEG cannot be encoded in real time at 526 fps.
+% Recording format: 'Uncompressed AVI'. Mono8 is used when the camera offers
+% it, otherwise BayerRG8. In BOTH cases the gentl adaptor hands the disk
+% logger 3-band (RGB) frames, so a 'Grayscale AVI' is rejected
+% ("IMG cannot contain three color bands"). ~615 MB/s at full speed ->
+% fixed-length short recordings (see 'start'). Motion JPEG cannot be
+% encoded in real time at 526 fps.
 % The video is recorded to a local SSD (LOCAL_VIDEO_DIR, C:\HikrobotVideos)
 % and copied to .\Testergebnisse after 'save' (network drives are too slow).
 %
@@ -53,7 +53,7 @@ function out = manage_HikrobotVideo(cmd, varargin)
 
             % ---- find the camera by name (enumeration order is not stable) ----
             camName   = 'MV-CS004';                % substring match, case-insensitive
-            pixFormat = 'Mono8';                   % 1 byte/pixel -> full 527 fps to disk
+            pixFormat = 'Mono8';                   % grayscale from the camera (if offered)
             % Adaptor name: 'gentl' normally, 'mwgentlimaq' if the adaptor was
             % registered by hand with imaqregister(...\mwgentlimaq.dll).
             hw = imaqhwinfo; adaptors = hw.InstalledAdaptors;
@@ -82,14 +82,13 @@ function out = manage_HikrobotVideo(cmd, varargin)
                 error(['Hikrobot %s not found among GenTL devices. Check USB3 cable, ' ...
                        'close MVS, check imaqsupport for the MVS producer.'], camName);
             end
-            aviProfile = 'Grayscale AVI';
+            % The disk logger receives 3-band frames even for Mono8, so only
+            % 'Uncompressed AVI' works (Grayscale AVI fails on the first frame).
+            aviProfile = 'Uncompressed AVI';
             if ~any(strcmpi(fmts, pixFormat))
-                % fallback: colour, delivered as RGB by the adaptor (3x data rate)
-                fprintf(['Note: Mono8 not offered (formats: %s), recording BayerRG8 as RGB ' ...
-                         '(~615 MB/s; the SSD writes slower, the rest is buffered in RAM ' ...
-                         'and written after stop).\n'], strjoin(fmts, ', '));
-                pixFormat  = 'BayerRG8';
-                aviProfile = 'Uncompressed AVI';
+                fprintf('Note: Mono8 not offered (formats: %s), recording BayerRG8 in colour.\n', ...
+                        strjoin(fmts, ', '));
+                pixFormat = 'BayerRG8';
             end
             fprintf('(using %s DeviceID %d: %s, %s) ', adaptor, devID, devName, pixFormat);
 
