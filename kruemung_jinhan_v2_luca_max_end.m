@@ -14,11 +14,15 @@
 %    d) Rauschfilter: Extrema, die sich um weniger als minProminence [1/mm]
 %       vom benachbarten Extremum unterscheiden, werden verworfen (kleine
 %       Wellen, die die Glättung übrig lässt).
-% 4. Zwei Plots, in beiden sind die gefundenen Extrema markiert und nummeriert
-%    (Maximum = rotes Dreieck nach oben, Minimum = blaues Dreieck nach unten):
+%    e) Minima vor dem ersten und nach dem letzten Maximum werden verworfen.
+%       Das letzte Minimum ist immer der letzte (gültige) Frame.
+%       -> auf jedes Maximum kappa_max_i folgt genau ein Minimum kappa_end_i.
+% 4. Konsole: kappa_max_i und kappa_end_i (i = 1, 2, 3, ...) mit Zeitpunkt;
+%    im Workspace als Vektoren kappa_max / kappa_end (Messwerte in 1/mm).
+% 5. Zwei Plots, in beiden sind die Extrema markiert und beschriftet
+%    (max i = rotes Dreieck nach oben, end i = blaues Dreieck nach unten):
 %    - Plot 1: mittlere Krümmung über die Zeit (Messwerte wie im Original)
 %    - Plot 2: Gauß-gefilterte Kurve, rechts zusätzlich der Gradient mit Nulllinie
-%    Die Extrema stehen außerdem als Tabelle in der Konsole.
 %
 % Wenn zu viele Extrema gefunden werden: minProminence oder gaussSigma_s erhöhen.
 % Wenn echte Extrema fehlen: minProminence oder gaussSigma_s verringern.
@@ -233,21 +237,39 @@ sigmaFrames  = gaussSigma_s * frameRate;              % Filterbreite in Frames
 kappaSmooth  = gaussSmoothNaN(mean_kappa_mm, sigmaFrames);
 dKappa_dt    = gradient(kappaSmooth, tVec);           % Gradient [1/(mm*s)]
 [iExt, isMax] = findExtremaGradient(kappaSmooth, dKappa_dt, minProminence);
-fprintf(['\nGauß-Filter: sigma = %.4f s (%.1f Frames), Rauschfilter: minProminence = %.3f 1/mm\n' ...
-         'Gefundene Extrema: %d Maxima, %d Minima\n'], ...
-    gaussSigma_s, sigmaFrames, minProminence, nnz(isMax), nnz(~isMax));
-fprintf(' Nr | Typ     | Frame |  t [s]  | κ Messung [1/mm] | κ geglättet [1/mm]\n');
-fprintf('----+---------+-------+---------+------------------+-------------------\n');
-typNames = {'Minimum', 'Maximum'};
-for e = 1:numel(iExt)
-    fprintf('%3d | %-7s | %5d | %7.4f | %16.4f | %17.4f\n', e, typNames{isMax(e) + 1}, ...
-        iExt(e), tVec(iExt(e)), mean_kappa_mm(iExt(e)), kappaSmooth(iExt(e)));
+iMaxE = iExt(isMax);
+iMinE = iExt(~isMax);
+
+% Minima vor dem ersten / nach dem letzten Maximum verwerfen; das letzte
+% Minimum ist immer der letzte gültige Frame (iLast)
+if isempty(iMaxE)
+    warning('Kein Maximum gefunden - nur kappa_end (letzter Frame) wird ausgegeben.');
+    iMinE = zeros(0, 1);
+else
+    iMinE = iMinE(iMinE > iMaxE(1) & iMinE < iMaxE(end));
+end
+iMinE = [iMinE; iLast];
+
+kappa_max = mean_kappa_mm(iMaxE);   % Messwerte [1/mm]
+kappa_end = mean_kappa_mm(iMinE);
+
+fprintf('\nGauß-Filter: sigma = %.4f s (%.1f Frames), Rauschfilter: minProminence = %.3f 1/mm\n', ...
+    gaussSigma_s, sigmaFrames, minProminence);
+for i = 1:numel(iMaxE)
+    fprintf('kappa_max_%d = %.4f 1/mm (Radius %6.2f mm)  bei t = %.4f s (Frame %4d), geglättet %.4f\n', ...
+        i, kappa_max(i), 1/kappa_max(i), tVec(iMaxE(i)), iMaxE(i), kappaSmooth(iMaxE(i)));
+end
+for i = 1:numel(iMinE)
+    fprintf('kappa_end_%d = %.4f 1/mm (Radius %6.2f mm)  bei t = %.4f s (Frame %4d), geglättet %.4f\n', ...
+        i, kappa_end(i), 1/kappa_end(i), tVec(iMinE(i)), iMinE(i), kappaSmooth(iMinE(i)));
+end
+if numel(iMinE) ~= numel(iMaxE)
+    warning('%d Maxima, aber %d Minima - minProminence / gaussSigma_s prüfen.', ...
+        numel(iMaxE), numel(iMinE));
 end
 
 colMax = [0.85 0.1 0.1];   % Maximum: rot
 colMin = [0.1 0.3 0.9];    % Minimum: blau
-iMaxE = iExt(isMax);
-iMinE = iExt(~isMax);
 
 %% 6. Plot 1: mittlere Krümmung über die Zeit (Messwerte) + Extrema
 figure('Name', 'Mittlere Krümmung über die Zeit', 'NumberTitle', 'off');
@@ -255,10 +277,11 @@ hAx1 = gca;
 plot(tVec, mean_kappa_mm, 'LineWidth', 2, 'Color', [0.8, 0.2, 0.6], 'DisplayName', 'mittlere Krümmung');
 hold on;
 plot(tVec(iMaxE), mean_kappa_mm(iMaxE), '^', 'MarkerSize', 10, 'LineWidth', 1.5, ...
-    'Color', colMax, 'MarkerFaceColor', colMax, 'DisplayName', 'Maximum');
+    'Color', colMax, 'MarkerFaceColor', colMax, 'DisplayName', 'kappa\_max (Maximum)');
 plot(tVec(iMinE), mean_kappa_mm(iMinE), 'v', 'MarkerSize', 10, 'LineWidth', 1.5, ...
-    'Color', colMin, 'MarkerFaceColor', colMin, 'DisplayName', 'Minimum');
-labelExtrema(hAx1, tVec, mean_kappa_mm, iExt, isMax, colMax, colMin);
+    'Color', colMin, 'MarkerFaceColor', colMin, 'DisplayName', 'kappa\_end (Minimum / letzter Frame)');
+labelPoints(hAx1, tVec, mean_kappa_mm, iMaxE, 'max', colMax, 'bottom');
+labelPoints(hAx1, tVec, mean_kappa_mm, iMinE, 'end', colMin, 'top');
 yline(kappaInlay, '--k', 'Inlay (Ziel)', 'HandleVisibility', 'off');
 hold off;
 grid on;
@@ -278,10 +301,11 @@ plot(hAx2, tVec, kappaSmooth, 'LineWidth', 2, 'Color', [0.8, 0.2, 0.6], ...
     'DisplayName', sprintf('Gauß-gefiltert (\\sigma = %.1f ms)', gaussSigma_s * 1000));
 hold(hAx2, 'on');
 plot(hAx2, tVec(iMaxE), kappaSmooth(iMaxE), '^', 'MarkerSize', 10, 'LineWidth', 1.5, ...
-    'Color', colMax, 'MarkerFaceColor', colMax, 'DisplayName', 'Maximum (dκ/dt: + \rightarrow -)');
+    'Color', colMax, 'MarkerFaceColor', colMax, 'DisplayName', 'kappa\_max (dκ/dt: + \rightarrow -)');
 plot(hAx2, tVec(iMinE), kappaSmooth(iMinE), 'v', 'MarkerSize', 10, 'LineWidth', 1.5, ...
-    'Color', colMin, 'MarkerFaceColor', colMin, 'DisplayName', 'Minimum (dκ/dt: - \rightarrow +)');
-labelExtrema(hAx2, tVec, kappaSmooth, iExt, isMax, colMax, colMin);
+    'Color', colMin, 'MarkerFaceColor', colMin, 'DisplayName', 'kappa\_end (dκ/dt: - \rightarrow +, zuletzt letzter Frame)');
+labelPoints(hAx2, tVec, kappaSmooth, iMaxE, 'max', colMax, 'bottom');
+labelPoints(hAx2, tVec, kappaSmooth, iMinE, 'end', colMin, 'top');
 ylabel(hAx2, 'Mittlere Krümmung, geglättet [1/mm]');
 if showGradient
     hAx2.YAxis(1).Color = 'k';
@@ -302,7 +326,7 @@ hold(hAx2, 'off');
 grid(hAx2, 'on');
 xlabel(hAx2, 'Zeit [s]');
 title(hAx2, {sprintf('Gauß-gefilterte mittlere Krümmung (%.2f mm ab Spitze)', windowLen_mm), ...
-    sprintf('%d Maxima, %d Minima (minProminence = %.3f 1/mm)', nnz(isMax), nnz(~isMax), minProminence)});
+    sprintf('%d Maxima, %d Minima (minProminence = %.3f 1/mm)', numel(iMaxE), numel(iMinE), minProminence)});
 legend(hAx2, 'Location', 'best');
 if ImageNummax > 1, xlim(hAx2, [tVec(1) tVec(end)]); end
 linkaxes([hAx1, hAx2], 'x');   % Zoom in der Zeit ist zwischen beiden Plots gekoppelt
@@ -392,18 +416,12 @@ function [iExt, isMax] = findExtremaGradient(ks, dk, minProm)
 end
 
 
-%% Lokale Funktion: Extrema im Plot nummerieren (Nummer = Zeile der Konsolentabelle)
-function labelExtrema(hAx, t, k, iExt, isMax, colMax, colMin)
-    for e = 1:numel(iExt)
-        if isMax(e)
-            text(hAx, t(iExt(e)), k(iExt(e)), sprintf('%d', e), 'Color', colMax, ...
-                'FontWeight', 'bold', 'HorizontalAlignment', 'center', ...
-                'VerticalAlignment', 'bottom', 'Margin', 6);
-        else
-            text(hAx, t(iExt(e)), k(iExt(e)), sprintf('%d', e), 'Color', colMin, ...
-                'FontWeight', 'bold', 'HorizontalAlignment', 'center', ...
-                'VerticalAlignment', 'top', 'Margin', 6);
-        end
+%% Lokale Funktion: Punkte im Plot beschriften ('max 1', 'end 1', ...)
+function labelPoints(hAx, t, k, idx, prefix, col, vAlign)
+    for i = 1:numel(idx)
+        text(hAx, t(idx(i)), k(idx(i)), sprintf('%s %d', prefix, i), 'Color', col, ...
+            'FontWeight', 'bold', 'HorizontalAlignment', 'center', ...
+            'VerticalAlignment', vAlign, 'Margin', 6);
     end
 end
 
