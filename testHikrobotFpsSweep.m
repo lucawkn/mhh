@@ -1,9 +1,9 @@
 % TESTHIKROBOTFPSSWEEP  How stable is the frame rate of the Hikrobot camera?
-% Records one 2 s video per target frame rate (127 ... 527 fps, 10 fps
-% steps) exactly like in the experiment (manage_HikrobotVideo, AVI on the
-% local SSD), computes the frame rate scatter from the per-frame
-% timestamps and deletes video + timestamp file right away.
-% Nothing is copied to Testergebnisse except the small result file.
+% Acquires 2 s per target frame rate (127 ... 527 fps, 10 fps steps) with
+% the camera settings of manage_HikrobotVideo, but NO video is saved: the
+% frames go to RAM only, the timestamps are read out and the frames are
+% discarded right away. Only the small result file goes to Testergebnisse.
+% (Without disk writing the PC is less loaded than in the real experiment.)
 %
 % Result plot: variance of the instantaneous frame rate (1 / frame interval)
 % over the target frame rate. Where the variance jumps up, the frame rate
@@ -13,7 +13,7 @@
 % not the camera's exposure times. USB transfer jitter is therefore included,
 % which is exactly what matters for the pulse <-> frame assignment.
 %
-% Runtime: about 10-15 s per frame rate, ~41 rates -> roughly 7-10 min.
+% Runtime: about 6-8 s per frame rate, ~41 rates -> roughly 4-6 min.
 
 clear; clc; close all;
 
@@ -35,25 +35,30 @@ R = struct('targetFps', targetFps(:), ...
 
 for k = 1:nRuns
     fprintf('\n===== %d/%d: target %d fps =====\n', k, nRuns, targetFps(k));
-    sv = [];
     try
-        cam = manage_HikrobotVideo('init', sprintf('fpssweep_%03d.avi', targetFps(k)), ...
-                                   exposure_us, false);
-        src = getselectedsource(cam.vid);
+        % same camera configuration as in the experiment, recording not started
+        cam = manage_HikrobotVideo('init', 'fpssweep.avi', exposure_us, false);
+        vid = cam.vid;
+        vid.LoggingMode       = 'memory';   % RAM only -> no AVI file is created
+        vid.FramesAcquiredFcn = '';
+        src = getselectedsource(vid);
         src.AcquisitionFrameRate = targetFps(k);
         fpsCam = targetFps(k);
         if isprop(src, 'ResultingFrameRate'), fpsCam = src.ResultingFrameRate; end
         R.cameraFps(k) = fpsCam;
 
-        % frame count for 'start' and the drop estimate in 'save' use this rate
-        vid = cam.vid;                    % videoinput: no chained indexing
-        ud = vid.UserData; ud.fpsNominal = fpsCam; vid.UserData = ud;
+        vid.FramesPerTrigger = ceil(recordTime * fpsCam);
+        start(vid);
+        wait(vid, recordTime + 10);         % until all frames are acquired
 
-        manage_HikrobotVideo('start', cam.vid, recordTime);
-        sv = manage_HikrobotVideo('save', cam.vid, false);   % no copy to M:
+        % read only the timestamps, in chunks; the frames are thrown away
+        t = zeros(0, 1);
+        while vid.FramesAvailable > 0
+            [~, tt] = getdata(vid, min(vid.FramesAvailable, 200));
+            t = [t; tt(:)]; %#ok<AGROW>
+        end
+        delete(vid); clear vid cam src;
 
-        S = load(sv.TimestampFile, 'Timestamps');
-        t  = S.Timestamps.FrameTimes_s(:);
         dt = diff(t);
         fpsInst = 1 ./ dt(dt > 0);
 
@@ -64,18 +69,13 @@ for k = 1:nRuns
         R.stdDt_ms(k) = std(dt) * 1000;
         R.maxDt_ms(k) = max(dt) * 1000;
         R.zeroDt(k)   = sum(dt <= 0);
-        R.dropped(k)  = sv.DroppedFrames;
+        gaps = round(dt * fpsCam) - 1;      % missing frames between two timestamps
+        R.dropped(k)  = sum(gaps(gaps > 0));
         fprintf('-> camera %.1f fps | mean %.1f fps | var %.1f fps^2 | std dt %.3f ms | dropped %d\n', ...
                 fpsCam, R.meanFps(k), R.varFps(k), R.stdDt_ms(k), R.dropped(k));
     catch ME
         warning('Run at %d fps failed: %s', targetFps(k), ME.message);
         imaqreset;
-    end
-
-    % delete video + timestamps immediately (frees disk; RAM is freed in 'save')
-    if ~isempty(sv)
-        if exist(sv.LocalVideoFile, 'file'), delete(sv.LocalVideoFile); end
-        if exist(sv.TimestampFile,  'file'), delete(sv.TimestampFile);  end
     end
 end
 imaqreset;
