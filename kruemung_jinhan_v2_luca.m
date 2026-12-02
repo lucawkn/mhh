@@ -75,6 +75,10 @@ v = VideoReader(videoFullPath);
 ImageNummax = v.NumFrames;
 frameRate   = v.FrameRate;                       % Bilder pro Sekunde
 tVec        = (0:ImageNummax-1).' / frameRate;   % Zeit je Frame [s]
+% Bildrate laut Video-Header. Achtung: High-Speed-Kameras speichern hier oft die
+% ABSPIELrate statt der Aufnahmerate -> dann ist die Zeitachse falsch skaliert.
+fprintf('Video: %d Frames, %.3f fps laut Datei -> Dauer %.4f s\n', ...
+    ImageNummax, frameRate, ImageNummax / frameRate);
 
 % Maskenanzahl muss exakt zur Frameanzahl passen (sonst falsche Zuordnung)
 maskListing = dir(fullfile(maskDir, 'frame_*.png'));
@@ -249,6 +253,7 @@ yline(kappaInlay, '--k', 'Inlay (Ziel)');
 xlabel('Zeit [s]');
 ylabel('Mittlere Krümmung [1/mm]');
 title(sprintf('Mittlere Krümmung über die Zeit (%.2f mm ab Spitze)', windowLen_mm));
+if ImageNummax > 1, xlim([tVec(1) tVec(end)]); end   % Achse endet am letzten Frame
 fprintf('max_kappa = %.4f 1/mm (Radius %.2f mm)\n', max(mean_kappa_mm), 1/max(mean_kappa_mm));
 fprintf('end_kappa = %.4f 1/mm (Radius %.2f mm)\n', mean_kappa_mm(iLast), 1/mean_kappa_mm(iLast));
 fprintf('Inlay     = %.4f 1/mm (Radius %.2f mm), Sollform über %.2f mm ab Spitze\n', ...
@@ -303,6 +308,7 @@ else
 
     figure(3)
     surf(tVec, sGrid, K);
+    if ImageNummax > 1, xlim([tVec(1) tVec(end)]); end
     shading interp;
     colormap(jet);
     colorbar;
