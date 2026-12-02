@@ -10,7 +10,8 @@ Das Repository enthält die **Bildauswertungs- / Tracking-Skripte**
   As/Af-CSV: `kruemung_batch.m`), `kruemung_hai.m` (Schlauch, AVI),
   `kruemung_jinhan.m` (Draht, AVI), `inlayGeometry.m` (Referenz-Krümmung des
   Inlays); Spline-Varianten `kruemung_jinhan_v2_luca.m` (+ Batch/Excel:
-  `kruemung_jinhan_v2_luca_batch.m`) + `inlayGeometry_v2.m`.
+  `kruemung_jinhan_v2_luca_batch.m`; Bildraten-Studie mit jedem 1.-10. Frame:
+  `kruemung_jinhan_v2_luca_fps.m`) + `inlayGeometry_v2.m`.
 - **Tip-Tracking:** `tip_track_matching_spline.m` (JPG; Batch über mehrere
   Bilderordner mit As/Af-CSV: `tip_track_matching_spline_batch.m`), `cochlea_model_tracking2.m`
   (MP4), `create_trajectory.m` (Referenztrajektorie).
