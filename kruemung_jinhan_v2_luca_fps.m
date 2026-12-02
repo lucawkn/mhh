@@ -10,8 +10,8 @@
 % sie eine Kamera mit dieser Bildrate liefern würde).
 %
 % Ausgabe:
-%   - EIN Fenster mit nSteps Plots "Mittlere Krümmung über die Zeit", einer
-%     pro Bildrate. Alle Achsen sind verknüpft: Zoomen in einem Plot zoomt alle.
+%   - nSteps einzelne Fenster "Mittlere Krümmung über die Zeit", eins pro
+%     Bildrate. Alle Achsen sind verknüpft: Zoomen in einem Plot zoomt alle.
 %   - Konsolentabelle pro Bildrate: Anzahl Frames, maximale Krümmung, Zeitpunkt
 %     des Maximums und RMS-Abweichung zur Kurve mit allen Frames.
 %
@@ -201,10 +201,6 @@ end
 mean_kappa_raw_mm = meanKappaPx * pxPerMm;   % 1/px -> 1/mm
 
 nSteps = min(nSteps, ImageNummax);
-hFig = figure('Name', sprintf('FPS-Vergleich: %s', vidName), 'NumberTitle', 'off');
-tl = tiledlayout(hFig, ceil(nSteps / 2), 2, 'TileSpacing', 'compact', 'Padding', 'compact');
-title(tl, sprintf('Mittlere Krümmung über die Zeit (%.2f mm ab Spitze) - %s', ...
-    windowLen_mm, vidName), 'Interpreter', 'none');
 hAxAll = gobjects(nSteps, 1);
 
 kappaFull = [];   % Referenz: Kurve mit allen Frames (k = 1)
@@ -237,20 +233,23 @@ for k = 1:nSteps
         k, fpsSub, numel(idx), kMaxSub, tSub(iMaxSub), rmsDiff, nnz(isOutSub));
 
     % --- Plot ---
-    hAx = nexttile(tl);
+    if k == 1
+        rateStr = sprintf('alle Frames: %.1f fps (%d Frames)', fpsSub, numel(idx));
+    else
+        rateStr = sprintf('jeder %d. Frame: %.1f fps (%d Frames)', k, fpsSub, numel(idx));
+    end
+    hFig = figure('Name', sprintf('%.1f fps (jeder %d. Frame)', fpsSub, k), 'NumberTitle', 'off');
+    hAx  = axes('Parent', hFig);
     hAxAll(k) = hAx;
     plot(hAx, tSub, kSub, '.-', 'LineWidth', 1.5, 'MarkerSize', 8, 'Color', [0.8, 0.2, 0.6]);
     yline(hAx, kappaInlay, '--k', 'Inlay (Ziel)');
     grid(hAx, 'on');
     xlabel(hAx, 'Zeit [s]');
     ylabel(hAx, 'Mittlere Krümmung [1/mm]');
-    if k == 1
-        title(hAx, sprintf('alle Frames: %.1f fps (%d Frames)', fpsSub, numel(idx)));
-    else
-        title(hAx, sprintf('jeder %d. Frame: %.1f fps (%d Frames)', k, fpsSub, numel(idx)));
-    end
+    title(hAx, {sprintf('Mittlere Krümmung über die Zeit (%.2f mm ab Spitze)', windowLen_mm), ...
+        rateStr});
 end
-linkaxes(hAxAll, 'xy');                      % Zoomen in einem Plot zoomt alle
+linkaxes(hAxAll, 'xy');                      % Zoomen in einem Plot zoomt alle (auch fensterübergreifend)
 if ImageNummax > 1, xlim(hAxAll(1), [tVec(1) tVec(end)]); end   % Achse endet am letzten Frame
 fprintf('Inlay = %.4f 1/mm (Radius %.2f mm), Sollform über %.2f mm ab Spitze\n', ...
     kappaInlay, 1/kappaInlay, windowLen_mm);
