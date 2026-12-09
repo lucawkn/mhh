@@ -1,35 +1,63 @@
 % Function:
-% Wie kruemung_jinhan_v2_luca.m, aber NUR die mittlere Krümmung über die Zeit,
-% zusätzlich mit automatischer Erkennung der Minima und Maxima.
+% Wie kruemung_jinhan_v2_luca.m, zusätzlich werden die Maximal- und End-
+% (Springback-)Werte der mittleren Krümmung MANUELL im Plot ausgewählt:
+%   - zu Beginn: Fenster mit der Frage nach der Pulsanzahl n
+%     -> es gibt genau n max-Werte und n end-Werte
+%   - im Plot "Mittlere Krümmung über die Zeit":
+%       LINKSKLICK  = max-Wert (nummeriert 1..n, von links nach rechts klicken)
+%       RECHTSKLICK = end-Wert (nummeriert 1..n, von links nach rechts klicken)
+%       Backspace / Entf = zuletzt gesetzten Punkt löschen
+%       ENTER = fertig (erst möglich, wenn alle 2n Punkte gesetzt sind)
+%     Gewählt wird der Messpunkt (Frame), der der Klickstelle am nächsten liegt.
+%   - Konsole: kappa_max_i und kappa_end_i (i = 1..n) mit Zeitpunkt und Frame;
+%     im Workspace als Vektoren kappa_max / kappa_end (+ t_max, t_end, iFrame_max, iFrame_end)
+%
+% Ablauf sonst IDENTISCH zu kruemung_jinhan_v2_luca.m:
+% Krümmung eines DRAHTS aus einem .avi-Video bestimmen (SAM-2-Segmentierung).
 % 1. Ein .avi-Video auswählen (mit Default-Pfad)
 % 2. Pro Frame die vorberechnete SAM-2-Maske laden, skelettieren und die
-%    mittlere Krümmung im Fenster windowLen_mm ab der Spitze berechnen
-%    (IDENTISCH zu kruemung_jinhan_v2_luca.m: Least-Squares-Spline, Krümmung
-%    analytisch). Ausreißerframes werden durch ihre Nachbarn ersetzt.
-% 3. Extrema-Erkennung:
-%    a) Gauß-Filter über die Zeit (Standardabweichung gaussSigma_s) -> glatte Kurve
-%    b) Gradient dκ/dt der glatten Kurve
-%    c) Vorzeichenwechsel des Gradienten (Nulldurchgang):
-%         + -> -  = Maximum,   - -> +  = Minimum
-%    d) Rauschfilter: Extrema, die sich um weniger als minProminence [1/mm]
-%       vom benachbarten Extremum unterscheiden, werden verworfen (kleine
-%       Wellen, die die Glättung übrig lässt).
-%    e) Minima vor dem ersten und nach dem letzten Maximum werden verworfen.
-%       Das letzte Minimum ist immer der letzte (gültige) Frame.
-%       -> auf jedes Maximum kappa_max_i folgt genau ein Minimum kappa_end_i.
-% 4. Konsole: kappa_max_i und kappa_end_i (i = 1, 2, 3, ...) mit Zeitpunkt;
-%    im Workspace als Vektoren kappa_max / kappa_end (Messwerte in 1/mm).
-% 5. Zwei Plots, in beiden sind die Extrema markiert und beschriftet
-%    (max i = rotes Dreieck nach oben, end i = blaues Dreieck nach unten):
-%    - Plot 1: mittlere Krümmung über die Zeit (Messwerte wie im Original)
-%    - Plot 2: Gauß-gefilterte Kurve, rechts zusätzlich der Gradient mit Nulllinie
+%    Krümmung entlang der Mittellinie berechnen:
+%    ALLE Skelettpixel (nach Bogenlänge sortiert) werden mit einer kubischen
+%    Least-Squares-Spline approximiert (Abstand Punkte <-> Spline minimal),
+%    die Krümmung wird dann ANALYTISCH aus den Spline-Ableitungen berechnet
+%    (kein Rauschen durch numerisches Differenzieren der Pixelpunkte).
+%    Ausgewertet wird nur ein Fenster FESTER LÄNGE (windowLen_mm) ab der
+%    Spitze (freies, gekrümmtes Ende) -> Mittelwerte unabhängig davon, wie
+%    viel vom Draht sichtbar ist. Zu kurze Frames -> NaN.
+% 3. Ausreißerframes (Fehlsegmentierung) durch ihre Nachbarn ersetzen und die
+%    mittlere Krümmung über die Zeit plotten (absolut in 1/mm, mit der
+%    mittleren Krümmung der Sollform über dasselbe Fenster als Referenzlinie)
+%    Zusätzlich Ausschnitt nur für den wichtigen Zeitbereich (zoomTime_s)
+% 4. 3D-Plot: Krümmung über Abstand von der Spitze (mm) und Zeit
+% 5. Farbliche Krümmungsdarstellung über dem Originalbild (mit Slider)
 %
-% Wenn zu viele Extrema gefunden werden: minProminence oder gaussSigma_s erhöhen.
-% Wenn echte Extrema fehlen: minProminence oder gaussSigma_s verringern.
-%
-% WICHTIG: vorher einmal segment_wire_sam2.py für das Video ausführen
-% (siehe README_SAM2.md).
+% WICHTIG - zweistufiger Workflow (die HSV-Maske aus kruemung_hai.m schlägt
+% bei diesen Videos fehl, daher Segmentierung mit Segment Anything Model 2):
+%   Schritt 1 (einmal pro Video, Python):
+%       python segment_wire_sam2.py
+%     -> segmentiert den Draht mit SAM 2 (Meta) und speichert die Masken als
+%        <videoname>_sam2_masks\frame_00001.png, ... neben dem Video.
+%        Einrichtung/Details: siehe README_SAM2.md
+%   Schritt 2: dieses Skript ausführen (lädt die PNGs statt createMask).
 clear; clc; close all;
+delete(findall(groot, 'Type', 'figure'));   % auch hängengebliebene Dialoge früherer Läufe
+
+%% 0. Pulsanzahl abfragen (= Anzahl max- und end-Werte)
+nPulses = [];
+while isempty(nPulses)
+    answ = inputdlg('Mit wie vielen Pulsen n wurde das Funktionsmuster angeregt?', ...
+        'Pulsanzahl', [1 50], {'3'});
+    if isempty(answ)
+        error('Abgebrochen - keine Pulsanzahl angegeben.');
+    end
+    nPulses = str2double(answ{1});
+    if ~(isfinite(nPulses) && nPulses >= 1 && nPulses == round(nPulses))
+        uiwait(warndlg('Bitte eine ganze Zahl >= 1 eingeben.', 'Pulsanzahl'));
+        nPulses = [];
+    end
+end
+fprintf('Pulsanzahl n = %d -> %d max-Werte und %d end-Werte manuell wählen\n', ...
+    nPulses, nPulses, nPulses);
 
 pxPerMm    = 19.7;     % Kalibrierung des Videos [px/mm]
                        % (z.B. mit imdistline eine bekannte Länge im Frame messen)
@@ -44,19 +72,16 @@ kappaInlay = inlayWindowKappa(windowLen_mm);   % mittlere Krümmung der Sollform
 knotSpacing = 40;    % Knotenabstand der Spline [px]: größer = glatter, kleiner = detailreicher
 nParamIter  = 3;     % Fußpunkt-Iterationen (0 = Punkte nur über Bogenlänge zuordnen,
                      % >0 = echter orthogonaler Abstand Punkt <-> Spline wird minimiert)
-Neval       = 200;   % Auswertepunkte entlang der Spline (mittlere Krümmung)
+Neval       = 200;   % Auswertepunkte entlang der Spline (Darstellung + mittlere Krümmung)
 
-% --- Ausreißerframes durch Nachbarn ersetzen (IDENTISCH zu kruemung_jinhan_v2_luca.m) ---
+% --- Zeitausschnitt für den Detail-Plot ---
+zoomTime_s = [1.5 2.0];   % besonders wichtiger Zeitbereich [s] (Beginn, Ende)
+
+% --- Ausreißerframes durch Nachbarn ersetzen (IDENTISCH zu kruemung_jinhan_v2_luca_batch.m) ---
 outlierWin     = 3;     % Nachbarn je Seite [Frames] (erkennt bis zu 3 Fehlframes am Stück)
 outlierNSigma  = 4;     % Schwelle in robusten Standardabweichungen der Nachbarn
 outlierMinJump = 0.15;  % Mindestabweichung vom Nachbar-Median [1/mm] (wie v16 absArtifactJump)
 kappaPhysMax   = 2;     % mittlere Krümmung darüber = immer Ausreißer [1/mm] (Radius < 0.5 mm)
-
-% --- Extrema-Erkennung ---
-gaussSigma_s  = 0.01;   % Standardabweichung des Gauß-Filters [s] (bei 527 fps ~5 Frames);
-                        % größer = glatter, aber Extrema werden flacher/verschoben
-minProminence = 0.02;   % Mindesthöhe eines Extremums gegenüber dem Nachbar-Extremum [1/mm]
-showGradient  = true;   % Gradient dκ/dt im 2. Plot (rechte Achse) mit anzeigen
 
 %% 1. Video auswählen (mit Default-Pfad)
 defaultPath = 'M:\nascas2\Projects\MemoryCI 2.0\1 Dokumentation\AP04_Aktivierungsparameter\3. Kurzimpulsaktivierung\Aktivierungsprogramm_v5\Testergebnisse';
@@ -77,7 +102,7 @@ if ~isfolder(maskDir)
            'und dieses Video auswählen (siehe README_SAM2.md).'], maskDir);
 end
 
-%% 2. Video öffnen (nur Frameanzahl + Bildrate; die Bilder selbst werden nicht geladen)
+%% 2. Video öffnen
 v = VideoReader(videoFullPath);
 ImageNummax = v.NumFrames;
 frameRate   = v.FrameRate;                       % Bilder pro Sekunde
@@ -95,13 +120,27 @@ if numel(maskListing) ~= ImageNummax
         numel(maskListing), ImageNummax, maskDir);
 end
 
-meanKappaPx = nan(ImageNummax, 1);   % mittlere Krümmung je Frame [1/px]
-fitRMSvec   = nan(ImageNummax, 1);   % RMS-Abstand Skelettpixel <-> Spline [px]
+%% 2b. Masken während der Auswertung anzeigen? (kostet Zeit, nur zur Kontrolle)
+answer = questdlg('Schwarz/Weiß-Maske jedes Frames anzeigen (Kontrolle der Segmentierung)?', ...
+    'Maskenkontrolle', 'Anzeigen', 'Nicht anzeigen', 'Nicht anzeigen');
+showMasks = strcmp(answer, 'Anzeigen');   % Fenster geschlossen -> nicht anzeigen
+
+% Initialize structure array
+ImageData = struct('name', [], 'path', [], 'rgb', [], 'bw', []);
+ImageData(ImageNummax).name = [];
 
 
-%% 3. Hauptschleife über alle Frames (IDENTISCH zu kruemung_jinhan_v2_luca.m)
-fprintf('Berechne Krümmung für %d Frames ...\n', ImageNummax);
+%% 3. Hauptschleife über alle Frames
 for n = 1:ImageNummax
+    img = read(v, n);
+
+    % --- RGB sicherstellen ---
+    if size(img,3) == 3
+        rgbImg = img;
+    else
+        rgbImg = repmat(img, [1 1 3]);
+    end
+
     % --- SAM-2-Segmentierung laden (vorberechnet mit segment_wire_sam2.py) ---
     % PNG-Maske des Frames: weiß (255) = Draht, schwarz (0) = Hintergrund.
     maskFile = fullfile(maskDir, sprintf('frame_%05d.png', n));
@@ -116,6 +155,13 @@ for n = 1:ImageNummax
         bwLargest(ccDisp.PixelIdxList{iBig}) = true;
     end
     tubeFG = bwLargest;
+
+    if showMasks
+        figure(1)
+        imshow(tubeFG);
+        title(sprintf('Maske Frame %d / %d', n, ImageNummax));
+        drawnow;
+    end
 
     % --- Skelettierung mit Lückenschließung ---
 
@@ -195,27 +241,33 @@ for n = 1:ImageNummax
         warning('Frame %d: kein Vordergrund gefunden - wird mit NaN gefüllt.', n);
     end
 
+    % --- In Struktur speichern ---
+    ImageData(n).name = sprintf('%s_frame%04d', vidName, n);
+    ImageData(n).rgb  = rgbImg;
+    ImageData(n).bw   = tubeFG;
+    ImageData(n).skel = skel;
+    ImageData(n).xs = xs;
+    ImageData(n).ys = ys;
+    ImageData(n).kappa = kappa;
+    ImageData(n).s = s;                   % Abstand von der Spitze [px] (Fenster)
+    ImageData(n).mean_kappa = mean(kappa, 'omitnan');
+    ImageData(n).fitRMS = fitRMS;         % RMS-Abstand Skelettpixel <-> Spline [px]
+    ImageData(n).path = videoFullPath;
 
-    % --- Speichern (nur was für den Plot gebraucht wird) ---
-    meanKappaPx(n) = mean(kappa, 'omitnan');
-    fitRMSvec(n)   = fitRMS;
-
-    if mod(n, 200) == 0
-        fprintf('  %d / %d Frames\n', n, ImageNummax);
-    end
 end
-fprintf('Spline-Fit: mittlerer RMS-Abstand = %.2f px (max %.2f px)\n', ...
-    mean(fitRMSvec, 'omitnan'), max(fitRMSvec));
 
 %% 4. Mittlere Krümmung über die Zeit (absolut in 1/mm)
 if pxPerMm == 1
     warning('pxPerMm = 1: Krümmung wird in 1/px statt 1/mm angezeigt - Kalibrierwert eintragen!');
 end
-mean_kappa_raw_mm = meanKappaPx * pxPerMm;   % 1/px -> 1/mm
+mean_kappa_raw_mm = [ImageData.mean_kappa].' * pxPerMm;   % 1/px -> 1/mm
 
 % Ausreißerframes (Fehlsegmentierung) durch ihre Nachbarn ersetzen
 [mean_kappa_mm, isOutlier] = replaceOutlierFrames(mean_kappa_raw_mm, tVec, ...
     outlierWin, outlierNSigma, outlierMinJump, kappaPhysMax);
+for n = 1:ImageNummax
+    ImageData(n).isOutlier = isOutlier(n);
+end
 if any(isOutlier)
     fprintf('Ersetzte Ausreisserframes: %d\n', nnz(isOutlier));
     for i = find(isOutlier).'
@@ -227,202 +279,237 @@ end
 
 iLast = find(isfinite(mean_kappa_mm), 1, 'last');   % letzter gültiger Frame
 if isempty(iLast), iLast = ImageNummax; end         % kein Frame auswertbar -> NaN-Ausgabe
+figure(2)
+plot(tVec, mean_kappa_mm, 'LineWidth', 2, 'Color', [0.8, 0.2, 0.6]);
+yline(kappaInlay, '--k', 'Inlay (Ziel)');
+xlabel('Zeit [s]');
+ylabel('Mittlere Krümmung [1/mm]');
+title(sprintf('Mittlere Krümmung über die Zeit (%.2f mm ab Spitze)', windowLen_mm));
+if ImageNummax > 1, xlim([tVec(1) tVec(end)]); end   % Achse endet am letzten Frame
 fprintf('max_kappa = %.4f 1/mm (Radius %.2f mm)\n', max(mean_kappa_mm), 1/max(mean_kappa_mm));
 fprintf('end_kappa = %.4f 1/mm (Radius %.2f mm)\n', mean_kappa_mm(iLast), 1/mean_kappa_mm(iLast));
 fprintf('Inlay     = %.4f 1/mm (Radius %.2f mm), Sollform über %.2f mm ab Spitze\n', ...
     kappaInlay, 1/kappaInlay, windowLen_mm);
+fprintf('Spline-Fit: mittlerer RMS-Abstand = %.2f px (max %.2f px)\n', ...
+    mean([ImageData.fitRMS], 'omitnan'), max([ImageData.fitRMS]));
 
-%% 5. Extrema: Gauß-Filter -> Gradient -> Nulldurchgänge -> Rauschfilter
-sigmaFrames  = gaussSigma_s * frameRate;              % Filterbreite in Frames
-kappaSmooth  = gaussSmoothNaN(mean_kappa_mm, sigmaFrames);
-dKappa_dt    = gradient(kappaSmooth, tVec);           % Gradient [1/(mm*s)]
-[iExt, isMax] = findExtremaGradient(kappaSmooth, dKappa_dt, minProminence);
-iMaxE = iExt(isMax);
-iMinE = iExt(~isMax);
-
-% Minima vor dem ersten / nach dem letzten Maximum verwerfen; das letzte
-% Minimum ist immer der letzte gültige Frame (iLast)
-if isempty(iMaxE)
-    warning('Kein Maximum gefunden - nur kappa_end (letzter Frame) wird ausgegeben.');
-    iMinE = zeros(0, 1);
-else
-    iMinE = iMinE(iMinE > iMaxE(1) & iMinE < iMaxE(end));
-end
-iMinE = [iMinE; iLast];
-
-kappa_max = mean_kappa_mm(iMaxE);   % Messwerte [1/mm]
-kappa_end = mean_kappa_mm(iMinE);
-
-fprintf('\nGauß-Filter: sigma = %.4f s (%.1f Frames), Rauschfilter: minProminence = %.3f 1/mm\n', ...
-    gaussSigma_s, sigmaFrames, minProminence);
-for i = 1:numel(iMaxE)
-    fprintf('kappa_max_%d = %.4f 1/mm (Radius %6.2f mm)  bei t = %.4f s (Frame %4d), geglättet %.4f\n', ...
-        i, kappa_max(i), 1/kappa_max(i), tVec(iMaxE(i)), iMaxE(i), kappaSmooth(iMaxE(i)));
-end
-for i = 1:numel(iMinE)
-    fprintf('kappa_end_%d = %.4f 1/mm (Radius %6.2f mm)  bei t = %.4f s (Frame %4d), geglättet %.4f\n', ...
-        i, kappa_end(i), 1/kappa_end(i), tVec(iMinE(i)), iMinE(i), kappaSmooth(iMinE(i)));
-end
-if numel(iMinE) ~= numel(iMaxE)
-    warning('%d Maxima, aber %d Minima - minProminence / gaussSigma_s prüfen.', ...
-        numel(iMaxE), numel(iMinE));
-end
-
-colMax = [0.85 0.1 0.1];   % Maximum: rot
-colMin = [0.1 0.3 0.9];    % Minimum: blau
-
-%% 6. Plot 1: mittlere Krümmung über die Zeit (Messwerte) + Extrema
-figure('Name', 'Mittlere Krümmung über die Zeit', 'NumberTitle', 'off');
-hAx1 = gca;
-plot(tVec, mean_kappa_mm, 'LineWidth', 2, 'Color', [0.8, 0.2, 0.6], 'DisplayName', 'mittlere Krümmung');
-hold on;
-plot(tVec(iMaxE), mean_kappa_mm(iMaxE), '^', 'MarkerSize', 10, 'LineWidth', 1.5, ...
-    'Color', colMax, 'MarkerFaceColor', colMax, 'DisplayName', 'kappa\_max (Maximum)');
-plot(tVec(iMinE), mean_kappa_mm(iMinE), 'v', 'MarkerSize', 10, 'LineWidth', 1.5, ...
-    'Color', colMin, 'MarkerFaceColor', colMin, 'DisplayName', 'kappa\_end (Minimum / letzter Frame)');
-labelPoints(hAx1, tVec, mean_kappa_mm, iMaxE, 'max', colMax, 'bottom');
-labelPoints(hAx1, tVec, mean_kappa_mm, iMinE, 'end', colMin, 'top');
-yline(kappaInlay, '--k', 'Inlay (Ziel)', 'HandleVisibility', 'off');
-hold off;
-grid on;
-xlabel('Zeit [s]');
-ylabel('Mittlere Krümmung [1/mm]');
-title(sprintf('Mittlere Krümmung über die Zeit (%.2f mm ab Spitze)', windowLen_mm));
-legend('Location', 'best');
-if ImageNummax > 1, xlim([tVec(1) tVec(end)]); end   % Achse endet am letzten Frame
-
-%% 7. Plot 2: Gauß-gefilterte Kurve + Extrema (+ Gradient)
-figure('Name', 'Gauß-gefilterte Krümmung + Extrema', 'NumberTitle', 'off');
-hAx2 = gca;
-if showGradient
-    yyaxis(hAx2, 'left');
-end
-plot(hAx2, tVec, kappaSmooth, 'LineWidth', 2, 'Color', [0.8, 0.2, 0.6], ...
-    'DisplayName', sprintf('Gauß-gefiltert (\\sigma = %.1f ms)', gaussSigma_s * 1000));
-hold(hAx2, 'on');
-plot(hAx2, tVec(iMaxE), kappaSmooth(iMaxE), '^', 'MarkerSize', 10, 'LineWidth', 1.5, ...
-    'Color', colMax, 'MarkerFaceColor', colMax, 'DisplayName', 'kappa\_max (dκ/dt: + \rightarrow -)');
-plot(hAx2, tVec(iMinE), kappaSmooth(iMinE), 'v', 'MarkerSize', 10, 'LineWidth', 1.5, ...
-    'Color', colMin, 'MarkerFaceColor', colMin, 'DisplayName', 'kappa\_end (dκ/dt: - \rightarrow +, zuletzt letzter Frame)');
-labelPoints(hAx2, tVec, kappaSmooth, iMaxE, 'max', colMax, 'bottom');
-labelPoints(hAx2, tVec, kappaSmooth, iMinE, 'end', colMin, 'top');
-ylabel(hAx2, 'Mittlere Krümmung, geglättet [1/mm]');
-if showGradient
-    hAx2.YAxis(1).Color = 'k';
-    yyaxis(hAx2, 'right');
-    plot(hAx2, tVec, dKappa_dt, '-', 'LineWidth', 1, 'Color', [0.55 0.55 0.55], ...
-        'DisplayName', 'Gradient dκ/dt');
-    yline(hAx2, 0, ':', 'Color', [0.4 0.4 0.4], 'HandleVisibility', 'off');
-    ylabel(hAx2, 'Gradient dκ/dt [1/(mm·s)]');
-    hAx2.YAxis(2).Color = [0.45 0.45 0.45];
-    % Nulllinie des Gradienten auf halbe Höhe legen (symmetrische rechte Achse)
-    gMax = max(abs(dKappa_dt), [], 'omitnan');
-    if isfinite(gMax) && gMax > 0
-        ylim(hAx2, [-gMax gMax] * 1.05);
+%% 4c. max- und end-Werte manuell im Plot auswählen
+% Linksklick = max (1..n), Rechtsklick = end (1..n), jeweils von links nach rechts.
+% Backspace/Entf löscht den zuletzt gesetzten Punkt, ENTER beendet. Gewählt wird der Messpunkt,
+% der der Klickstelle am nächsten liegt (Abstand relativ zur Achsenskalierung).
+figure(2);
+hAxK = gca;
+hold(hAxK, 'on');
+grid(hAxK, 'on');
+iFrame_max = nan(nPulses, 1);   iFrame_end = nan(nPulses, 1);
+hMax = gobjects(nPulses, 2);    hEnd = gobjects(nPulses, 2);   % Marker + Beschriftung
+pickOrder = zeros(0, 1);        % 1 = max, 2 = end (für "letzten Punkt löschen")
+nMax = 0;  nEnd = 0;
+while true
+    allSet = nMax >= nPulses && nEnd >= nPulses;
+    if allSet
+        title(hAxK, {'Alle Punkte gesetzt:  ENTER = fertig', ...
+            'Backspace = letzten Punkt löschen und neu setzen'});
+    else
+        title(hAxK, {sprintf('LINKSKLICK = max %d/%d   |   RECHTSKLICK = end %d/%d   (jeweils von links nach rechts)', ...
+            min(nMax + 1, nPulses), nPulses, min(nEnd + 1, nPulses), nPulses), ...
+            'Backspace = letzten Punkt löschen'});
     end
-    yyaxis(hAx2, 'left');
-end
-hold(hAx2, 'off');
-grid(hAx2, 'on');
-xlabel(hAx2, 'Zeit [s]');
-title(hAx2, {sprintf('Gauß-gefilterte mittlere Krümmung (%.2f mm ab Spitze)', windowLen_mm), ...
-    sprintf('%d Maxima, %d Minima (minProminence = %.3f 1/mm)', numel(iMaxE), numel(iMinE), minProminence)});
-legend(hAx2, 'Location', 'best');
-if ImageNummax > 1, xlim(hAx2, [tVec(1) tVec(end)]); end
-linkaxes([hAx1, hAx2], 'x');   % Zoom in der Zeit ist zwischen beiden Plots gekoppelt
-
-
-%% Lokale Funktion: Gauß-Filter über die Zeit, robust gegen NaN und Ränder
-% Normierte Faltung: Jeder Wert ist der Gauß-gewichtete Mittelwert der GÜLTIGEN
-% Nachbarn. Dadurch werden einzelne NaN-Frames überbrückt und die Kurve an den
-% Rändern nicht Richtung 0 gezogen. Wo weniger als 30 % des Kerngewichts auf
-% gültigen Frames liegt (lange NaN-Lücke), bleibt das Ergebnis NaN.
-function ks = gaussSmoothNaN(k, sigmaFrames)
-    k = k(:);
-    if ~(sigmaFrames > 0)
-        ks = k;
-        return
-    end
-    h = ceil(3 * sigmaFrames);
-    x = (-h:h).';
-    g = exp(-0.5 * (x / sigmaFrames).^2);
-    valid = isfinite(k);
-    k0 = k;
-    k0(~valid) = 0;
-    num = conv(k0, g, 'same');
-    den = conv(double(valid), g, 'same');
-    ks = num ./ den;
-    ks(den < 0.3 * sum(g)) = NaN;
-end
-
-
-%% Lokale Funktion: Extrema über Nulldurchgänge des Gradienten
-% ks = geglättete Kurve, dk = ihr Gradient, minProm = Mindesthöhe [gleiche Einheit wie ks].
-% 1) Vorzeichenwechsel von dk: + -> - = Maximum, - -> + = Minimum. Als Position
-%    wird von den beiden Frames um den Nulldurchgang der extremere genommen.
-%    Gradient exakt 0 (Plateau) übernimmt das Vorzeichen davor.
-% 2) Rauschfilter: Solange zwei benachbarte Extrema weniger als minProm
-%    auseinanderliegen, wird das kleinste solche Paar entfernt. Dabei behält das
-%    verbleibende Extremum gleichen Typs den extremeren Wert (sonst ginge z.B.
-%    ein höheres Maximum verloren). Maxima und Minima wechseln sich danach ab.
-% Rückgabe: iExt = Frame-Indizes (aufsteigend), isMax = true für Maxima.
-function [iExt, isMax] = findExtremaGradient(ks, dk, minProm)
-    ks = ks(:);  dk = dk(:);
-    sg = sign(dk);
-    for i = 2:numel(sg)
-        if sg(i) == 0 || isnan(sg(i))
-            sg(i) = sg(i-1);
-        end
+    [xc, yc, btn] = ginput(1);
+    if isempty(btn) || btn == 13                  % Enter
+        if allSet, break; end                     % erst fertig, wenn alle 2n Punkte gesetzt
+        continue
     end
 
-    iExt  = zeros(0, 1);
-    isMax = false(0, 1);
-    for i = 1:numel(sg)-1
-        if sg(i) > 0 && sg(i+1) < 0
-            [~, j] = max(ks(i:i+1));
-            iExt(end+1, 1)  = i + j - 1; %#ok<AGROW>
-            isMax(end+1, 1) = true;      %#ok<AGROW>
-        elseif sg(i) < 0 && sg(i+1) > 0
-            [~, j] = min(ks(i:i+1));
-            iExt(end+1, 1)  = i + j - 1; %#ok<AGROW>
-            isMax(end+1, 1) = false;     %#ok<AGROW>
-        end
-    end
-
-    val = ks(iExt);
-    while numel(iExt) >= 2
-        [dMin, p] = min(abs(diff(val)));      % kleinstes benachbartes Paar (p, p+1)
-        if dMin >= minProm
-            break
-        end
-        n = numel(iExt);
-        if p == 1
-            rm = 1;                           % Paar am Anfang: äußeres Extremum entfernen
-        elseif p == n - 1
-            rm = n;                           % Paar am Ende: äußeres Extremum entfernen
+    if btn == 8 || btn == 127                     % Backspace / Entf: letzten Punkt löschen
+        if isempty(pickOrder), continue; end
+        if pickOrder(end) == 1
+            delete(hMax(nMax, :));  iFrame_max(nMax) = NaN;  nMax = nMax - 1;
         else
-            % p-1 hat den Typ von p+1, p+2 den Typ von p -> extremeren Wert behalten
-            if isMax(p+1)
-                if val(p+1) > val(p-1), iExt(p-1) = iExt(p+1); val(p-1) = val(p+1); end
-                if val(p)   < val(p+2), iExt(p+2) = iExt(p);   val(p+2) = val(p);   end
-            else
-                if val(p+1) < val(p-1), iExt(p-1) = iExt(p+1); val(p-1) = val(p+1); end
-                if val(p)   > val(p+2), iExt(p+2) = iExt(p);   val(p+2) = val(p);   end
-            end
-            rm = [p, p + 1];
+            delete(hEnd(nEnd, :));  iFrame_end(nEnd) = NaN;  nEnd = nEnd - 1;
         end
-        iExt(rm) = [];  val(rm) = [];  isMax(rm) = [];
+        pickOrder(end) = [];
+        continue
+    end
+    if btn ~= 1 && btn ~= 3
+        continue                                  % andere Tasten/Maustasten ignorieren
+    end
+
+    % nächster Messpunkt zur Klickstelle (x und y relativ zur Achsenskalierung)
+    xl = xlim(hAxK);  yl = ylim(hAxK);
+    dist = ((tVec - xc) / diff(xl)).^2 + ((mean_kappa_mm - yc) / diff(yl)).^2;
+    dist(~isfinite(mean_kappa_mm)) = Inf;
+    [~, iSel] = min(dist);
+
+    if btn == 1                                   % ---- max ----
+        if nMax >= nPulses
+            fprintf('Alle %d max-Werte sind schon gesetzt (Backspace zum Korrigieren).\n', nPulses);
+            continue
+        end
+        if nMax > 0 && tVec(iSel) <= tVec(iFrame_max(nMax))
+            fprintf('max %d muss RECHTS von max %d (t = %.4f s) liegen - Klick ignoriert.\n', ...
+                nMax + 1, nMax, tVec(iFrame_max(nMax)));
+            continue
+        end
+        nMax = nMax + 1;
+        iFrame_max(nMax) = iSel;
+        hMax(nMax, 1) = plot(hAxK, tVec(iSel), mean_kappa_mm(iSel), 'r^', ...
+            'MarkerSize', 10, 'MarkerFaceColor', 'r', 'HandleVisibility', 'off');
+        hMax(nMax, 2) = text(hAxK, tVec(iSel), mean_kappa_mm(iSel), sprintf('  max %d', nMax), ...
+            'Color', 'r', 'FontWeight', 'bold', 'VerticalAlignment', 'bottom');
+        pickOrder(end + 1, 1) = 1; %#ok<SAGROW>
+    else                                          % ---- end ----
+        if nEnd >= nPulses
+            fprintf('Alle %d end-Werte sind schon gesetzt (Backspace zum Korrigieren).\n', nPulses);
+            continue
+        end
+        if nEnd > 0 && tVec(iSel) <= tVec(iFrame_end(nEnd))
+            fprintf('end %d muss RECHTS von end %d (t = %.4f s) liegen - Klick ignoriert.\n', ...
+                nEnd + 1, nEnd, tVec(iFrame_end(nEnd)));
+            continue
+        end
+        nEnd = nEnd + 1;
+        iFrame_end(nEnd) = iSel;
+        hEnd(nEnd, 1) = plot(hAxK, tVec(iSel), mean_kappa_mm(iSel), 'bv', ...
+            'MarkerSize', 10, 'MarkerFaceColor', 'b', 'HandleVisibility', 'off');
+        hEnd(nEnd, 2) = text(hAxK, tVec(iSel), mean_kappa_mm(iSel), sprintf('  end %d', nEnd), ...
+            'Color', 'b', 'FontWeight', 'bold', 'VerticalAlignment', 'top');
+        pickOrder(end + 1, 1) = 2; %#ok<SAGROW>
+    end
+end
+hold(hAxK, 'off');
+title(hAxK, sprintf('Mittlere Krümmung über die Zeit (%.2f mm ab Spitze) - %d Pulse', ...
+    windowLen_mm, nPulses));
+
+kappa_max = mean_kappa_mm(iFrame_max);   t_max = tVec(iFrame_max);
+kappa_end = mean_kappa_mm(iFrame_end);   t_end = tVec(iFrame_end);
+fprintf('\nManuell gewählte Werte (n = %d Pulse):\n', nPulses);
+for i = 1:nPulses
+    fprintf('kappa_max_%d = %.4f 1/mm (Radius %6.2f mm)  bei t = %.4f s (Frame %4d)\n', ...
+        i, kappa_max(i), 1/kappa_max(i), t_max(i), iFrame_max(i));
+end
+for i = 1:nPulses
+    fprintf('kappa_end_%d = %.4f 1/mm (Radius %6.2f mm)  bei t = %.4f s (Frame %4d)\n', ...
+        i, kappa_end(i), 1/kappa_end(i), t_end(i), iFrame_end(i));
+end
+for i = 1:nPulses
+    if isOutlier(iFrame_max(i)) || isOutlier(iFrame_end(i))
+        warning('Puls %d: gewählter Frame ist ein ersetzter Ausreißerframe (interpolierter Wert).', i);
     end
 end
 
-
-%% Lokale Funktion: Punkte im Plot beschriften ('max 1', 'end 1', ...)
-function labelPoints(hAx, t, k, idx, prefix, col, vAlign)
-    for i = 1:numel(idx)
-        text(hAx, t(idx(i)), k(idx(i)), sprintf('%s %d', prefix, i), 'Color', col, ...
-            'FontWeight', 'bold', 'HorizontalAlignment', 'center', ...
-            'VerticalAlignment', vAlign, 'Margin', 6);
+%% 4a. Detail-Plot: mittlere Krümmung nur im Zeitbereich zoomTime_s
+inZoom = tVec >= zoomTime_s(1) & tVec <= zoomTime_s(2);
+if ~any(inZoom)
+    warning('Keine Frames zwischen %.2f s und %.2f s - Detail-Plot wird übersprungen.', ...
+        zoomTime_s(1), zoomTime_s(2));
+else
+    figure(4)
+    plot(tVec(inZoom), mean_kappa_mm(inZoom), 'o-', 'LineWidth', 2, ...
+        'Color', [0.8, 0.2, 0.6], 'MarkerFaceColor', [0.8, 0.2, 0.6], 'DisplayName', 'mittlere Krümmung');
+    hold on;
+    zoomOut = inZoom & isOutlier;            % ersetzte Ausreißerframes kennzeichnen
+    if any(zoomOut)
+        plot(tVec(zoomOut), mean_kappa_mm(zoomOut), 'kx', 'MarkerSize', 10, 'LineWidth', 2, ...
+            'DisplayName', 'Ausreißer (ersetzt)');
     end
+    yline(kappaInlay, '--k', 'Inlay (Ziel)', 'HandleVisibility', 'off');
+    hold off;
+    xlim(zoomTime_s);
+    grid on;
+    xlabel('Zeit [s]');
+    ylabel('Mittlere Krümmung [1/mm]');
+    title(sprintf('Mittlere Krümmung %.2f - %.2f s (%.2f mm ab Spitze)', ...
+        zoomTime_s(1), zoomTime_s(2), windowLen_mm));
+    legend('Location', 'best');
+
+    [kZoomMax, iZoomMax] = max(mean_kappa_mm(inZoom), [], 'omitnan');
+    tZoom = tVec(inZoom);
+    fprintf('Zeitbereich %.2f-%.2f s: %d Frames, max %.4f 1/mm bei t = %.3f s\n', ...
+        zoomTime_s(1), zoomTime_s(2), nnz(inZoom), kZoomMax, tZoom(iZoomMax));
+end
+
+%% 4b. Krümmung über Länge und Zeit (3D)
+sEnd = arrayfun(@(D) max(D.s), ImageData);   % Länge je Frame [px], NaN = ungültig
+sEnd(isOutlier) = NaN;                        % Ausreißerframes = Lücke im 3D-Plot
+if nnz(~isnan(sEnd)) < 2
+    warning('Weniger als 2 gültige Frames - 3D-Plot wird übersprungen.');
+else
+    % Gemeinsame Längsachse [mm]; kürzere Frames bekommen am Ende NaN (Lücke)
+    sGrid = linspace(0, max(sEnd) / pxPerMm, Neval);
+    K = nan(Neval, ImageNummax);              % Krümmung [1/mm]: Zeile = Länge, Spalte = Frame
+    for n = find(~isnan(sEnd))
+        K(:, n) = interp1(ImageData(n).s / pxPerMm, ImageData(n).kappa * pxPerMm, ...
+            sGrid, 'linear', NaN).';
+    end
+
+    figure(3)
+    surf(tVec, sGrid, K);
+    if ImageNummax > 1, xlim([tVec(1) tVec(end)]); end
+    shading interp;
+    colormap(jet);
+    colorbar;
+    xlabel('Zeit [s]');
+    ylabel('Abstand von der Spitze [mm]');
+    zlabel('Krümmung [1/mm]');
+    title('Krümmung über Länge und Zeit (von oben: view(2) = Heatmap)');
+    view(3);
+end
+
+
+%% 5. Farbliche Krümmungsdarstellung über dem Originalbild (mit Slider)
+cmap = jet(256);
+allKappa = [ImageData(~isOutlier).kappa];   % Farbskala ohne Ausreißerframes
+kMin = min(allKappa);            % min/max ignorieren NaN automatisch
+kMax = max(allKappa);
+if isempty(kMin) || ~isfinite(kMin) || ~(kMax > kMin)   % z.B. alle Frames NaN
+    kMin = 0;
+    kMax = max([kMax, 1e-6], [], 'omitnan');
+end
+
+hFig = figure('Name', 'Krümmungsdarstellung', 'NumberTitle', 'off');
+hAx  = axes('Parent', hFig, 'Position', [0.05 0.15 0.9 0.80]);
+
+% Slider zum Vor- und Zurückspulen durch die Frames
+if ImageNummax > 1
+    smallStep = 1/(ImageNummax-1);
+    sliderStep = [smallStep, max(smallStep, 10/(ImageNummax-1))];
+else
+    sliderStep = [1 1];
+end
+hSlider = uicontrol('Parent', hFig, 'Style', 'slider', ...
+    'Units', 'normalized', 'Position', [0.15 0.03 0.7 0.05], ...
+    'Min', 1, 'Max', max(ImageNummax,2), 'Value', 1, ...
+    'SliderStep', sliderStep);
+
+% Live-Aktualisierung beim Ziehen des Sliders
+addlistener(hSlider, 'Value', 'PostSet', ...
+    @(src, evt) drawFrame(hAx, ImageData, round(hSlider.Value), cmap, kMin, kMax));
+
+% Erstes Bild anzeigen
+drawFrame(hAx, ImageData, 1, cmap, kMin, kMax);
+
+
+%% Lokale Funktion: ein Frame mit farbiger Krümmung zeichnen
+function drawFrame(hAx, ImageData, n, cmap, kMin, kMax)
+    n = min(max(round(n), 1), numel(ImageData));
+
+    imshow(ImageData(n).rgb, 'Parent', hAx);
+    hold(hAx, 'on');
+
+    if ImageData(n).isOutlier
+        % Ausreißerframe: Spline ausblenden
+        title(hAx, sprintf('Frame %d / %d: Ausreißer - ausgeblendet', n, numel(ImageData)));
+    else
+        % Spline als eine Linie mit Farbverlauf nach Krümmung (patch-Trick:
+        % NaN am Ende verhindert das Schließen der Fläche)
+        patch(hAx, [ImageData(n).xs NaN], [ImageData(n).ys NaN], [ImageData(n).kappa NaN], ...
+            'EdgeColor', 'interp', 'FaceColor', 'none', 'LineWidth', 3);
+        colormap(hAx, cmap);
+        set(hAx, 'CLim', [kMin kMax]);
+        title(hAx, sprintf('Spline über Originalbild (Frame %d / %d)', n, numel(ImageData)));
+    end
+    hold(hAx, 'off');
 end
 
 

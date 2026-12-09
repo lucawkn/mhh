@@ -11,7 +11,7 @@ Das Repository enthält die **Bildauswertungs- / Tracking-Skripte**
   `kruemung_jinhan.m` (Draht, AVI), `inlayGeometry.m` (Referenz-Krümmung des
   Inlays); Spline-Varianten `kruemung_jinhan_v2_luca.m` (+ Batch/Excel:
   `kruemung_jinhan_v2_luca_batch.m`; Bildraten-Studie mit jedem 1.-10. Frame:
-  `kruemung_jinhan_v2_luca_fps.m`; Extrema-Erkennung per Gauß-Filter + Gradient:
+  `kruemung_jinhan_v2_luca_fps.m`; max-/end-Werte manuell per Klick (Pulsanzahl n):
   `kruemung_jinhan_v2_luca_max_end.m`; RMSE von kappa_max/kappa_end über der
   Bildrate: `kruemung_jinhan_v2_luca_max_end_fps.m`) + `inlayGeometry_v2.m`.
   `kruemung_jinhan_v3_luca.m`: wie v2 (AVI, SAM-2), aber Tip-Tracking statt
