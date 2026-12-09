@@ -113,23 +113,35 @@ TipCoordinates = nan(ImageNummax, 2);   % [row, col] je Frame (wie tip_track_mat
 fprintf('Tracke die Spitze in %d Frames ...\n', ImageNummax);
 hWait = waitbar(0, sprintf('Tracke die Spitze: 0 / %d Frames', ImageNummax), ...
     'Name', 'Tip-Tracking');
-for n = 1:ImageNummax
-    % --- SAM-2-Segmentierung laden (vorberechnet mit segment_wire_sam2.py) ---
-    % PNG-Maske des Frames: weiß (255) = Draht, schwarz (0) = Hintergrund.
-    maskFile = fullfile(maskDir, sprintf('frame_%05d.png', n));
-    TipCoordinates(n, :) = findTipInMask(imread(maskFile) > 0, n);
+tStart = tic;
+try
+    for n = 1:ImageNummax
+        % --- SAM-2-Segmentierung laden (vorberechnet mit segment_wire_sam2.py) ---
+        % PNG-Maske des Frames: weiß (255) = Draht, schwarz (0) = Hintergrund.
+        maskFile = fullfile(maskDir, sprintf('frame_%05d.png', n));
+        TipCoordinates(n, :) = findTipInMask(imread(maskFile) > 0, n);
 
-    if mod(n, 25) == 0 || n == ImageNummax
-        if isvalid(hWait)
-            waitbar(n / ImageNummax, hWait, ...
-                sprintf('Tracke die Spitze: %d / %d Frames', n, ImageNummax));
+        % Fortschritt: die ersten Frames einzeln, danach alle 10 Frames
+        if n <= 5 || mod(n, 10) == 0 || n == ImageNummax
+            if isvalid(hWait)
+                waitbar(n / ImageNummax, hWait, ...
+                    sprintf('Tracke die Spitze: %d / %d Frames', n, ImageNummax));
+            end
+            drawnow;
         end
-        if mod(n, 200) == 0
-            fprintf('  %d / %d Frames\n', n, ImageNummax);
+        if n == 1 || mod(n, 200) == 0
+            fprintf('  %d / %d Frames (%.1f s)\n', n, ImageNummax, toc(tStart));
         end
     end
+catch err
+    % Fehler sichtbar machen, statt den Fortschrittsbalken bei 0 stehen zu lassen
+    if isvalid(hWait), delete(hWait); end
+    fprintf(2, 'Fehler beim Tracken in Frame %d (%s):\n%s\n', n, maskFile, err.message);
+    errordlg(sprintf('Fehler beim Tracken in Frame %d:\n%s', n, err.message), 'Tip-Tracking');
+    rethrow(err);
 end
 if isvalid(hWait), delete(hWait); end
+fprintf('Tracking fertig nach %.1f s.\n', toc(tStart));
 
 %% 4. Ausreißerframes: Tip-Sprünge erkennen und durch Nachbarn ersetzen
 % Zeile und Spalte werden getrennt geprüft (wie die mittlere Krümmung in
