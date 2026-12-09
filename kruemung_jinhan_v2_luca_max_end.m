@@ -1,13 +1,15 @@
 % Function:
 % Wie kruemung_jinhan_v2_luca.m, zusätzlich werden die Maximal- und End-
 % (Springback-)Werte der mittleren Krümmung MANUELL im Plot ausgewählt:
-%   - zu Beginn: Fenster mit der Frage nach der Pulsanzahl n
+%   - nach der Videoauswahl: Fenster mit der Frage nach der Pulsanzahl n
 %     -> es gibt genau n max-Werte und n end-Werte
 %   - im Plot "Mittlere Krümmung über die Zeit":
 %       LINKSKLICK  = max-Wert (nummeriert 1..n, von links nach rechts klicken)
 %       RECHTSKLICK = end-Wert (nummeriert 1..n, von links nach rechts klicken)
 %       Backspace / Entf = zuletzt gesetzten Punkt löschen
 %       ENTER = fertig (erst möglich, wenn alle 2n Punkte gesetzt sind)
+%   - die Punkte werden als <Videoname>_max_end.mat neben dem Video gespeichert;
+%     existiert die Datei schon, wird gefragt: gespeicherte verwenden oder neu setzen
 %     Gewählt wird der Messpunkt (Frame), der der Klickstelle am nächsten liegt.
 %   - Konsole: kappa_max_i und kappa_end_i (i = 1..n) mit Zeitpunkt und Frame;
 %     im Workspace als Vektoren kappa_max / kappa_end (+ t_max, t_end, iFrame_max, iFrame_end)
@@ -41,23 +43,6 @@
 %   Schritt 2: dieses Skript ausführen (lädt die PNGs statt createMask).
 clear; clc; close all;
 delete(findall(groot, 'Type', 'figure'));   % auch hängengebliebene Dialoge früherer Läufe
-
-%% 0. Pulsanzahl abfragen (= Anzahl max- und end-Werte)
-nPulses = [];
-while isempty(nPulses)
-    answ = inputdlg('Mit wie vielen Pulsen n wurde das Funktionsmuster angeregt?', ...
-        'Pulsanzahl', [1 50], {'3'});
-    if isempty(answ)
-        error('Abgebrochen - keine Pulsanzahl angegeben.');
-    end
-    nPulses = str2double(answ{1});
-    if ~(isfinite(nPulses) && nPulses >= 1 && nPulses == round(nPulses))
-        uiwait(warndlg('Bitte eine ganze Zahl >= 1 eingeben.', 'Pulsanzahl'));
-        nPulses = [];
-    end
-end
-fprintf('Pulsanzahl n = %d -> %d max-Werte und %d end-Werte manuell wählen\n', ...
-    nPulses, nPulses, nPulses);
 
 pxPerMm    = 19.7;     % Kalibrierung des Videos [px/mm]
                        % (z.B. mit imdistline eine bekannte Länge im Frame messen)
@@ -100,6 +85,45 @@ if ~isfolder(maskDir)
            'Bitte zuerst das Python-Skript ausführen:\n' ...
            '    python segment_wire_sam2.py\n' ...
            'und dieses Video auswählen (siehe README_SAM2.md).'], maskDir);
+end
+
+%% 1c. Gespeicherte max-/end-Werte verwenden oder neue Punkte setzen?
+% Die manuell gewählten Punkte werden je Video als <Videoname>_max_end.mat
+% neben dem Video gespeichert. Nur wenn eine solche Datei existiert, wird gefragt.
+maxEndFile = fullfile(vidDir, [vidName '_max_end.mat']);
+useSaved = false;
+if isfile(maxEndFile)
+    Ssaved = load(maxEndFile);
+    choice = questdlg(sprintf(['Für dieses Video sind bereits %d max- und %d end-Werte ', ...
+        'gespeichert (n = %d Pulse).\nGespeicherte Werte verwenden oder neue Punkte setzen?'], ...
+        Ssaved.nPulses, Ssaved.nPulses, Ssaved.nPulses), ...
+        'max-/end-Werte', 'Gespeicherte verwenden', 'Neue Punkte setzen', 'Gespeicherte verwenden');
+    if isempty(choice)
+        error('Abgebrochen.');
+    end
+    useSaved = strcmp(choice, 'Gespeicherte verwenden');
+end
+
+if useSaved
+    nPulses = Ssaved.nPulses;
+    fprintf('Gespeicherte max-/end-Werte werden verwendet: %s (n = %d Pulse)\n', maxEndFile, nPulses);
+else
+    % Pulsanzahl abfragen (= Anzahl max- und end-Werte)
+    nPulses = [];
+    while isempty(nPulses)
+        answ = inputdlg('Mit wie vielen Pulsen n wurde das Funktionsmuster angeregt?', ...
+            'Pulsanzahl', [1 50], {'3'});
+        if isempty(answ)
+            error('Abgebrochen - keine Pulsanzahl angegeben.');
+        end
+        nPulses = str2double(answ{1});
+        if ~(isfinite(nPulses) && nPulses >= 1 && nPulses == round(nPulses))
+            uiwait(warndlg('Bitte eine ganze Zahl >= 1 eingeben.', 'Pulsanzahl'));
+            nPulses = [];
+        end
+    end
+    fprintf('Pulsanzahl n = %d -> %d max-Werte und %d end-Werte manuell wählen\n', ...
+        nPulses, nPulses, nPulses);
 end
 
 %% 2. Video öffnen
@@ -305,7 +329,26 @@ iFrame_max = nan(nPulses, 1);   iFrame_end = nan(nPulses, 1);
 hMax = gobjects(nPulses, 2);    hEnd = gobjects(nPulses, 2);   % Marker + Beschriftung
 pickOrder = zeros(0, 1);        % 1 = max, 2 = end (für "letzten Punkt löschen")
 nMax = 0;  nEnd = 0;
-while true
+if useSaved
+    % gespeicherte Frames übernehmen (Frames, nicht Zeiten -> exakt dieselben Messpunkte)
+    if numel(Ssaved.kappa_curve) ~= ImageNummax
+        error('Gespeicherte Werte (%d Frames) passen nicht zum Video (%d Frames): %s', ...
+            numel(Ssaved.kappa_curve), ImageNummax, maxEndFile);
+    end
+    iFrame_max = Ssaved.iFrame_max(:);
+    iFrame_end = Ssaved.iFrame_end(:);
+    for i = 1:nPulses
+        plot(hAxK, tVec(iFrame_max(i)), mean_kappa_mm(iFrame_max(i)), 'r^', ...
+            'MarkerSize', 10, 'MarkerFaceColor', 'r', 'HandleVisibility', 'off');
+        text(hAxK, tVec(iFrame_max(i)), mean_kappa_mm(iFrame_max(i)), sprintf('  max %d', i), ...
+            'Color', 'r', 'FontWeight', 'bold', 'VerticalAlignment', 'bottom');
+        plot(hAxK, tVec(iFrame_end(i)), mean_kappa_mm(iFrame_end(i)), 'bv', ...
+            'MarkerSize', 10, 'MarkerFaceColor', 'b', 'HandleVisibility', 'off');
+        text(hAxK, tVec(iFrame_end(i)), mean_kappa_mm(iFrame_end(i)), sprintf('  end %d', i), ...
+            'Color', 'b', 'FontWeight', 'bold', 'VerticalAlignment', 'top');
+    end
+end
+while ~useSaved
     allSet = nMax >= nPulses && nEnd >= nPulses;
     if allSet
         title(hAxK, {'Alle Punkte gesetzt:  ENTER = fertig', ...
@@ -383,7 +426,23 @@ title(hAxK, sprintf('Mittlere Krümmung über die Zeit (%.2f mm ab Spitze) - %d 
 
 kappa_max = mean_kappa_mm(iFrame_max);   t_max = tVec(iFrame_max);
 kappa_end = mean_kappa_mm(iFrame_end);   t_end = tVec(iFrame_end);
-fprintf('\nManuell gewählte Werte (n = %d Pulse):\n', nPulses);
+
+if useSaved
+    % Krümmung neu berechnet -> weicht sie ab (z.B. Parameter geändert), Hinweis
+    dk = max(abs([kappa_max; kappa_end] - [Ssaved.kappa_max(:); Ssaved.kappa_end(:)]));
+    if dk > 1e-6
+        warning(['Die Krümmungswerte weichen um bis zu %.4f 1/mm von den gespeicherten ab ', ...
+            '(Parameter geändert?). Ausgegeben werden die aktuellen Werte an den gespeicherten Frames.'], dk);
+    end
+    fprintf('\nGespeicherte manuell gewählte Werte (n = %d Pulse):\n', nPulses);
+else
+    % manuell gewählte Punkte für den nächsten Programmstart speichern
+    kappa_curve = mean_kappa_mm;   %#ok<NASGU> % gesamter Verlauf (zur Kontrolle)
+    save(maxEndFile, 'nPulses', 'iFrame_max', 'iFrame_end', 'kappa_max', 'kappa_end', ...
+        't_max', 't_end', 'kappa_curve', 'tVec');
+    fprintf('\nmax-/end-Werte gespeichert: %s\n', maxEndFile);
+    fprintf('Manuell gewählte Werte (n = %d Pulse):\n', nPulses);
+end
 for i = 1:nPulses
     fprintf('kappa_max_%d = %.4f 1/mm (Radius %6.2f mm)  bei t = %.4f s (Frame %4d)\n', ...
         i, kappa_max(i), 1/kappa_max(i), t_max(i), iFrame_max(i));
