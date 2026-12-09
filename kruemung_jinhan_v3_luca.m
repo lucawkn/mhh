@@ -360,15 +360,21 @@ function [TipCoordinates, isManual] = trackTipsVideo(v, maskDir, N, tipRadius, r
     TipCurvature   = nan(N, 1);
     isManual       = false(N, 1);
 
-    frame1 = getFrameRGB(1);
+    clicked = [];   % letzte Klickposition [row, col] (wird von onImgClick gesetzt)
+    img     = [];   % aktuell angezeigter Videoframe
+    frame1  = getFrameRGB(1);
     [H, W, ~] = size(frame1);
     [cols, rows] = meshgrid(1:W, 1:H);
     makeCircle = @(c, r) ((rows - c(1)).^2 + (cols - c(2)).^2) <= r^2;   % c = [row, col]
+    M = readMask(1);
 
     % --- 1. Arbeitsbereich (Rechteck) und Spitze im ersten Frame ---
-    hFig = figure('Name', 'Tip-Tracking', 'NumberTitle', 'off');
+    % Eigenes (nicht angedocktes) Fenster: Klicks werden über den ButtonDownFcn
+    % des Bildes + uiwait abgefragt (ginput funktioniert in angedockten
+    % Fenstern bzw. im neuen MATLAB-Desktop nicht zuverlässig).
+    hFig = figure('Name', 'Tip-Tracking', 'NumberTitle', 'off', 'WindowStyle', 'normal');
     hAx  = axes('Parent', hFig);
-    hImg = imshow(frame1, 'Parent', hAx);
+    hImg = imshow(overlayMask(frame1, M), 'Parent', hAx);
     hold(hAx, 'on');
     title(hAx, {'Arbeitsbereich als Rechteck ziehen (rot),', ...
                 'danach DOPPELKLICK ins Rechteck zum Bestätigen'});
@@ -376,33 +382,30 @@ function [TipCoordinates, isManual] = trackTipsVideo(v, maskDir, N, tipRadius, r
     wait(roi);                                   % wartet auf den Doppelklick
     rectPos = round(roi.Position);               % [x, y, width, height]
     delete(roi);
-    rectangle(hAx, 'Position', rectPos, 'EdgeColor', 'r', 'LineWidth', 1.5);
+    rectangle(hAx, 'Position', rectPos, 'EdgeColor', 'r', 'LineWidth', 1.5, ...
+        'PickableParts', 'none');               % Klicks gehen durchs Rechteck aufs Bild
     wx1 = max(rectPos(1), 1);   wy1 = max(rectPos(2), 1);
     wx2 = min(wx1 + rectPos(3), W);   wy2 = min(wy1 + rectPos(4), H);
     Mask_workspace = false(H, W);
     Mask_workspace(wy1:wy2, wx1:wx2) = true;
 
-    title(hAx, 'Einmal auf die SPITZE klicken (grün = Suchkreis)');
-    [xTip, yTip] = ginput(1);
-    if isempty(xTip), error('Keine Spitze angeklickt - Abbruch.'); end
-    Mask_Tip = makeCircle(round([yTip, xTip]), tipRadius);
-
     theta   = linspace(0, 2*pi, 60);
-    hCircle = plot(hAx, NaN, NaN, 'g-', 'LineWidth', 1.5);
-    hCross  = plot(hAx, NaN, NaN, 'r+', 'MarkerSize', 15, 'LineWidth', 2);
-    showCircle(round([yTip, xTip]), tipRadius);
+    hCircle = plot(hAx, NaN, NaN, 'g-', 'LineWidth', 1.5, 'PickableParts', 'none');
+    hCross  = plot(hAx, NaN, NaN, 'r+', 'MarkerSize', 15, 'LineWidth', 2, 'PickableParts', 'none');
+    set(hImg, 'ButtonDownFcn', @onImgClick);
+
+    title(hAx, {'Mit LINKSKLICK auf die SPITZE klicken', ...
+                '(rot eingefärbt = SAM-2-Maske, grün = Suchkreis)'});
+    tip0 = waitForClick();
+    Mask_Tip = makeCircle(tip0, tipRadius);
+    set(hCross, 'XData', tip0(2), 'YData', tip0(1));
+    showCircle(tip0, tipRadius);
     drawnow;
 
     % --- 2. alle Frames ---
     fprintf('Tracke die Spitze in %d Frames ...\n', N);
     for k = 1:N
-        maskFile = fullfile(maskDir, sprintf('frame_%05d.png', k));
-        M = imread(maskFile) > 0;
-        if ndims(M) == 3, M = any(M, 3); end
-        if ~isequal(size(M), [H W])
-            error('Maske %s (%dx%d) passt nicht zur Videogröße (%dx%d).', ...
-                maskFile, size(M, 1), size(M, 2), H, W);
-        end
+        M = readMask(k);
         img = [];   % Videoframe nur bei Bedarf (Anzeige/Klick) lesen
 
         region = M & Mask_workspace & Mask_Tip;     % Draht im Suchkreis
@@ -502,9 +505,46 @@ function [TipCoordinates, isManual] = trackTipsVideo(v, maskDir, N, tipRadius, r
         fr = im2uint8(fr);
     end
 
+    function Mk = readMask(n)
+        maskFile = fullfile(maskDir, sprintf('frame_%05d.png', n));
+        Mk = imread(maskFile) > 0;
+        if ndims(Mk) == 3, Mk = any(Mk, 3); end
+        if ~isequal(size(Mk), [H W])
+            error('Maske %s (%dx%d) passt nicht zur Videogröße (%dx%d).', ...
+                maskFile, size(Mk, 1), size(Mk, 2), H, W);
+        end
+    end
+
+    function out = overlayMask(fr, Mk)
+        % SAM-2-Maske rot eingefärbt über dem Videoframe (danach wird gesucht)
+        out = fr;
+        for chan = 1:3
+            cv = double(fr(:, :, chan));
+            if chan == 1, cv(Mk) = 0.5 * cv(Mk) + 127; else, cv(Mk) = 0.5 * cv(Mk); end
+            out(:, :, chan) = uint8(cv);
+        end
+    end
+
     function showFrame(n)
         if isempty(img), img = getFrameRGB(n); end
-        set(hImg, 'CData', img);
+        set(hImg, 'CData', overlayMask(img, M));
+    end
+
+    function onImgClick(~, ~)
+        cp = get(hAx, 'CurrentPoint');
+        clicked = round([cp(1, 2), cp(1, 1)]);   % [row, col]
+        uiresume(hFig);
+    end
+
+    function rc = waitForClick()
+        clicked = [];
+        figure(hFig);
+        drawnow;
+        uiwait(hFig);                            % bis onImgClick uiresume aufruft
+        if isempty(clicked) || ~isvalid(hFig)
+            error('Keine Spitze angeklickt (Fenster geschlossen) - Abbruch.');
+        end
+        rc = clicked;
     end
 
     function showCircle(c, r)
@@ -513,14 +553,11 @@ function [TipCoordinates, isManual] = trackTipsVideo(v, maskDir, N, tipRadius, r
 
     function clickTip(n, msg)
         warning('Frame %d: %s', n, msg);
-        figure(hFig);
         showFrame(n);
         set(hCross, 'XData', NaN, 'YData', NaN);
         title(hAx, sprintf('Frame %d / %d: %s', n, N, msg));
-        drawnow;
-        [cT, rT] = ginput(1);
-        if isempty(cT), error('Keine Spitze angeklickt - Abbruch.'); end
-        rT = round(rT);  cT = round(cT);
+        rc = waitForClick();
+        rT = rc(1);  cT = rc(2);
         TipCoordinates(n, :) = [rT, cT];
         TipCurvature(n) = NaN;            % nach Klick keine verlässliche Krümmung
         isManual(n) = true;
@@ -549,7 +586,7 @@ function [TipCoordinates, isManual] = reviewTipsVideo(v, maskDir, TipCoordinates
     showMask = false;
     isBusy   = false;
 
-    hFig = figure('Name', 'Tip-Kontrolle', 'NumberTitle', 'off');
+    hFig = figure('Name', 'Tip-Kontrolle', 'NumberTitle', 'off', 'WindowStyle', 'normal');
     hAx  = axes('Parent', hFig, 'Position', [0.05 0.14 0.9 0.76]);
 
     % Bild + Marker EINMAL anlegen, danach nur noch Daten aktualisieren
