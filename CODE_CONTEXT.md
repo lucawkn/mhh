@@ -14,6 +14,9 @@ Das Repository enthält die **Bildauswertungs- / Tracking-Skripte**
   `kruemung_jinhan_v2_luca_fps.m`; Extrema-Erkennung per Gauß-Filter + Gradient:
   `kruemung_jinhan_v2_luca_max_end.m`; RMSE von kappa_max/kappa_end über der
   Bildrate: `kruemung_jinhan_v2_luca_max_end_fps.m`) + `inlayGeometry_v2.m`.
+  `kruemung_jinhan_v3_luca.m`: wie v2 (AVI, SAM-2), aber Tip-Tracking statt
+  mittlerer Krümmung (Fortschritt der Spitze entlang einer Vorwärts-Hüllen-
+  Trajektorie über die Zeit, Verfahren wie `tip_track_matching_spline.m`).
 - **Tip-Tracking:** `tip_track_matching_spline.m` (JPG; Batch über mehrere
   Bilderordner mit As/Af-CSV: `tip_track_matching_spline_batch.m`), `cochlea_model_tracking2.m`
   (MP4), `create_trajectory.m` (Referenztrajektorie).
