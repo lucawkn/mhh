@@ -4,10 +4,18 @@
 % wie in tip_track_matching_spline.m) und ihr Fortschritt entlang der
 % Trajektorie über die Zeit geplottet.
 % 1. Ein .avi-Video auswählen (mit Default-Pfad)
-% 2. Pro Frame die vorberechnete SAM-2-Maske laden, bereinigen und skelettieren
-%    (IDENTISCH zu kruemung_jinhan_v2_luca.m). Tip = Skelett-Endpunkt mit dem
-%    kleinsten Abstand zur Bildecke unten rechts (= dieselbe Spitze, ab der
-%    kruemung_jinhan_v2_luca.m das Krümmungsfenster misst).
+% 2. Tip-Tracking WIE tip_track_matching_spline.m, nur auf den SAM-2-Masken
+%    (Draht = weiß) statt auf binarisierten JPGs:
+%    - im ersten Frame Arbeitsbereich als Rechteck ziehen (Doppelklick ins
+%      Rechteck bestätigt) und einmal auf die Spitze klicken
+%    - je Frame: Draht im Suchkreis (Radius tipRadius) um die letzte Spitze,
+%      Schnittpunkte mit dem Kreisrand, geodätisch entferntester Drahtpixel
+%      = neue Spitze; Suchkreis wandert mit
+%    - nichts im Kreis -> Vorhersage aus der Bewegung + größerer Kreis;
+%      scheitert das, Krümmungssprung > curvatureThreshold oder zerfällt der
+%      Hintergrund im Kreis -> Spitze per Klick setzen
+%    - danach Kontrollfenster: alle Frames durchgehen, per Klick korrigieren,
+%      "Fertig"; die Zuweisung wird gespeichert (<Video>_tip_trajectory.mat)
 %    -> TipCoordinates(n,:) = [row, col] wie in tip_track_matching_spline.m
 % 3. Ausreißerframes (Tip springt z.B. durch Fehlsegmentierung) erkennen und
 %    die Tip-Position aus den Nachbarframes interpolieren.
@@ -36,6 +44,11 @@ refStep_px    = 5;     % Mindest-Vorwärtsschritt, ab dem ein Frame an die Traje
                        % angehängt wird [px] (unterdrückt Zittern der Spitze)
 refSpacing_px = 1;     % Abstand der gleichmäßigen Referenzpunkte [px]
                        % (tip_track_matching_spline.m: d = 5; kleiner = feinere Auflösung)
+
+% --- Tip-Tracking (wie tip_track_matching_spline.m) ---
+tipRadius          = 25;    % Radius des Suchkreises um die letzte Spitze [px]
+radiusStep         = 15;    % Vergrößerung des Kreises bei der Vorhersage-Suche [px]
+curvatureThreshold = 0.06;  % max. Krümmungsänderung zum Vorframe, sonst Klick [1/px]
 
 % --- Zeitausschnitt für den Detail-Plot ---
 zoomTime_s = [1.5 2.0];   % besonders wichtiger Zeitbereich [s] (Beginn, Ende)
@@ -107,41 +120,9 @@ if useExisting
         trajFile, nnz(isManual));
 else
 
-TipCoordinates = nan(ImageNummax, 2);   % [row, col] je Frame (wie tip_track_matching_spline.m)
-
-%% 3. Hauptschleife über alle Frames (Segmentierung IDENTISCH zu kruemung_jinhan_v2_luca.m)
-fprintf('Tracke die Spitze in %d Frames ...\n', ImageNummax);
-hWait = waitbar(0, sprintf('Tracke die Spitze: 0 / %d Frames', ImageNummax), ...
-    'Name', 'Tip-Tracking');
-tStart = tic;
-try
-    for n = 1:ImageNummax
-        % --- SAM-2-Segmentierung laden (vorberechnet mit segment_wire_sam2.py) ---
-        % PNG-Maske des Frames: weiß (255) = Draht, schwarz (0) = Hintergrund.
-        maskFile = fullfile(maskDir, sprintf('frame_%05d.png', n));
-        TipCoordinates(n, :) = findTipInMask(imread(maskFile) > 0, n);
-
-        % Fortschritt: die ersten Frames einzeln, danach alle 10 Frames
-        if n <= 5 || mod(n, 10) == 0 || n == ImageNummax
-            if isvalid(hWait)
-                waitbar(n / ImageNummax, hWait, ...
-                    sprintf('Tracke die Spitze: %d / %d Frames', n, ImageNummax));
-            end
-            drawnow;
-        end
-        if n == 1 || mod(n, 200) == 0
-            fprintf('  %d / %d Frames (%.1f s)\n', n, ImageNummax, toc(tStart));
-        end
-    end
-catch err
-    % Fehler sichtbar machen, statt den Fortschrittsbalken bei 0 stehen zu lassen
-    if isvalid(hWait), delete(hWait); end
-    fprintf(2, 'Fehler beim Tracken in Frame %d (%s):\n%s\n', n, maskFile, err.message);
-    errordlg(sprintf('Fehler beim Tracken in Frame %d:\n%s', n, err.message), 'Tip-Tracking');
-    rethrow(err);
-end
-if isvalid(hWait), delete(hWait); end
-fprintf('Tracking fertig nach %.1f s.\n', toc(tStart));
+%% 3. Tip-Tracking wie tip_track_matching_spline.m (Rechteck + Klick auf die Spitze)
+[TipCoordinates, isManual] = trackTipsVideo(v, maskDir, ImageNummax, ...
+    tipRadius, radiusStep, curvatureThreshold);
 
 %% 4. Ausreißerframes: Tip-Sprünge erkennen und durch Nachbarn ersetzen
 % Zeile und Spalte werden getrennt geprüft (wie die mittlere Krümmung in
@@ -151,7 +132,7 @@ fprintf('Tracking fertig nach %.1f s.\n', toc(tStart));
     outlierWin, outlierNSigma, tipMinJump_px, Inf);
 [~, outCol] = replaceOutlierFrames(TipCoordinates(:, 2), tVec, ...
     outlierWin, outlierNSigma, tipMinJump_px, Inf);
-isOutlier = outRow | outCol;
+isOutlier = (outRow | outCol) & ~isManual;   % geklickte Tips bleiben
 TipRaw = TipCoordinates;
 TipCoordinates = interpFrames(TipRaw, tVec, isOutlier);
 if any(isOutlier)
@@ -168,7 +149,7 @@ end
 % Fenster mit dem Video und dem roten Kreuz je Frame. Per Klick ins Bild wird
 % der Tip des aktuellen Frames neu gesetzt (grünes Kreuz = manuell).
 % Erst nach Klick auf "Fertig" (oder Schließen des Fensters) läuft das Programm weiter.
-[TipCoordinates, isManual] = reviewTipsVideo(v, maskDir, TipCoordinates, isOutlier, tVec);
+[TipCoordinates, isManual] = reviewTipsVideo(v, maskDir, TipCoordinates, isOutlier, tVec, isManual);
 isOutlier(isManual) = false;   % manuell gesetzte Frames sind keine Ausreißer mehr
 if any(isManual)
     fprintf('Manuell gesetzte Tips: %d Frames\n', nnz(isManual));
@@ -362,47 +343,192 @@ addlistener(hSlider, 'Value', 'PostSet', ...
 drawFrameTip(hAx, v, 1, TipCoordinates, refX, refY, progPct, tVec, isOutlier);
 
 
-%% Lokale Funktion: Tip aus einer SAM-2-Maske bestimmen
-% Bereinigung und Skelettierung IDENTISCH zu kruemung_jinhan_v2_luca.m.
-% Tip = Skelett-Endpunkt mit dem kleinsten Abstand zur Bildecke unten rechts.
-% Rückgabe [row, col], [NaN NaN] wenn nichts gefunden.
-function tip = findTipInMask(tubeFG, n)
-    tip = [NaN NaN];
+%% Lokale Funktion: Tip-Tracking wie tip_track_matching_spline.m (Abschnitt 3 + 4)
+% Ablauf wie dort, aber auf den SAM-2-Masken (true = Draht):
+%   1. erster Frame: Arbeitsbereich als Rechteck ziehen (Doppelklick bestätigt),
+%      dann einmal auf die Spitze klicken -> Suchkreis (tipRadius) um die Spitze
+%   2. je Frame: Draht innerhalb Arbeitsbereich & Suchkreis; größte Komponente;
+%      Schnittpunkte mit dem Kreisrand; vom Schnittpunkt aus geodätisch
+%      entferntester Drahtpixel = Spitze; Suchkreis wandert zur neuen Spitze
+%   3. kein Draht im Kreis -> Vorhersage aus den letzten zwei Spitzen mit
+%      größerem Kreis; scheitert das -> Klick
+%   4. Krümmung (Kreisrand-Sehne + Spitze) springt um > curvThresh oder der
+%      Hintergrund im Kreis zerfällt in mehrere Teile -> Klick
+% Rückgabe: TipCoordinates [row, col] je Frame (NaN = keiner), isManual = geklickt.
+function [TipCoordinates, isManual] = trackTipsVideo(v, maskDir, N, tipRadius, radiusStep, curvThresh)
+    TipCoordinates = nan(N, 2);
+    TipCurvature   = nan(N, 1);
+    isManual       = false(N, 1);
 
-    % --- Nur die größte zusammenhängende Fläche behalten (weiß), Rest schwarz ---
-    bwLargest = false(size(tubeFG));
-    ccDisp = bwconncomp(tubeFG);
-    if ccDisp.NumObjects >= 1
-        areas = cellfun(@numel, ccDisp.PixelIdxList);
-        [~, iBig] = max(areas);
-        bwLargest(ccDisp.PixelIdxList{iBig}) = true;
+    frame1 = getFrameRGB(1);
+    [H, W, ~] = size(frame1);
+    [cols, rows] = meshgrid(1:W, 1:H);
+    makeCircle = @(c, r) ((rows - c(1)).^2 + (cols - c(2)).^2) <= r^2;   % c = [row, col]
+
+    % --- 1. Arbeitsbereich (Rechteck) und Spitze im ersten Frame ---
+    hFig = figure('Name', 'Tip-Tracking', 'NumberTitle', 'off');
+    hAx  = axes('Parent', hFig);
+    hImg = imshow(frame1, 'Parent', hAx);
+    hold(hAx, 'on');
+    title(hAx, {'Arbeitsbereich als Rechteck ziehen (rot),', ...
+                'danach DOPPELKLICK ins Rechteck zum Bestätigen'});
+    roi = drawrectangle(hAx, 'Color', 'r');
+    wait(roi);                                   % wartet auf den Doppelklick
+    rectPos = round(roi.Position);               % [x, y, width, height]
+    delete(roi);
+    rectangle(hAx, 'Position', rectPos, 'EdgeColor', 'r', 'LineWidth', 1.5);
+    wx1 = max(rectPos(1), 1);   wy1 = max(rectPos(2), 1);
+    wx2 = min(wx1 + rectPos(3), W);   wy2 = min(wy1 + rectPos(4), H);
+    Mask_workspace = false(H, W);
+    Mask_workspace(wy1:wy2, wx1:wx2) = true;
+
+    title(hAx, 'Einmal auf die SPITZE klicken (grün = Suchkreis)');
+    [xTip, yTip] = ginput(1);
+    if isempty(xTip), error('Keine Spitze angeklickt - Abbruch.'); end
+    Mask_Tip = makeCircle(round([yTip, xTip]), tipRadius);
+
+    theta   = linspace(0, 2*pi, 60);
+    hCircle = plot(hAx, NaN, NaN, 'g-', 'LineWidth', 1.5);
+    hCross  = plot(hAx, NaN, NaN, 'r+', 'MarkerSize', 15, 'LineWidth', 2);
+    showCircle(round([yTip, xTip]), tipRadius);
+    drawnow;
+
+    % --- 2. alle Frames ---
+    fprintf('Tracke die Spitze in %d Frames ...\n', N);
+    for k = 1:N
+        maskFile = fullfile(maskDir, sprintf('frame_%05d.png', k));
+        M = imread(maskFile) > 0;
+        if ndims(M) == 3, M = any(M, 3); end
+        if ~isequal(size(M), [H W])
+            error('Maske %s (%dx%d) passt nicht zur Videogröße (%dx%d).', ...
+                maskFile, size(M, 1), size(M, 2), H, W);
+        end
+        img = [];   % Videoframe nur bei Bedarf (Anzeige/Klick) lesen
+
+        region = M & Mask_workspace & Mask_Tip;     % Draht im Suchkreis
+        CC = bwconncomp(region);
+
+        % kein Draht im Kreis -> Vorhersage + progressive Suche
+        found = CC.NumObjects > 0;
+        if ~found && k > 2 && all(isfinite(TipCoordinates(k-1, :))) && all(isfinite(TipCoordinates(k-2, :)))
+            warning('Frame %d: kein Draht im Suchkreis, nutze Vorhersage', k);
+            delta   = TipCoordinates(k-1, :) - TipCoordinates(k-2, :);
+            predTip = TipCoordinates(k-1, :) + delta;
+            if norm(delta) > 0, dirV = delta / norm(delta); else, dirV = [0 0]; end
+            for step = 0:5
+                Mask_Try = makeCircle(predTip + step * radiusStep * dirV, tipRadius + radiusStep);
+                region = M & Mask_workspace & Mask_Try;
+                CC = bwconncomp(region);
+                if CC.NumObjects > 0
+                    found = true;
+                    Mask_Tip = Mask_Try;
+                    break
+                end
+            end
+        end
+        if ~found
+            clickTip(k, 'Spitze nicht gefunden - bitte auf die Spitze klicken');
+            continue
+        end
+
+        % größte Komponente, Schnitt mit dem Kreisrand
+        [~, idx] = max(cellfun(@numel, CC.PixelIdxList));
+        comp = false(H, W);
+        comp(CC.PixelIdxList{idx}) = true;
+        Intersection = find(bwperim(Mask_Tip) & comp);
+        if isempty(Intersection)
+            warning('Frame %d: Draht schneidet den Suchkreis nicht - Tip = NaN', k);
+            continue
+        end
+        [rowPts, colPts] = ind2sub([H W], Intersection);
+
+        % geodätische Distanz vom Kreisrand aus -> entferntester Drahtpixel = Spitze
+        [~, iSeed] = min((rowPts - mean(rowPts)).^2 + (colPts - mean(colPts)).^2);
+        D = bwdistgeodesic(comp, colPts(iSeed), rowPts(iSeed));
+        D(~isfinite(D)) = 0;
+        [~, maxIdx] = max(D(:));
+        [rowTip, colTip] = ind2sub([H W], maxIdx);
+
+        % Krümmung aus den zwei entferntesten Randpunkten + Spitze
+        kappa = NaN;
+        if numel(rowPts) >= 2
+            dd = (colPts - colPts.').^2 + (rowPts - rowPts.').^2;
+            [~, iMax] = max(dd(:));
+            [i1, i2] = ind2sub(size(dd), iMax);
+            P1 = [colPts(i1), rowPts(i1)];  P2 = [colPts(i2), rowPts(i2)];  P3 = [colTip, rowTip];
+            a = norm(P1 - P2);  b = norm(P2 - P3);  c = norm(P3 - P1);
+            u = P1 - P2;  w = P3 - P2;
+            area = 0.5 * abs(u(1)*w(2) - u(2)*w(1));
+            if a*b*c > 0, kappa = 4*area / (a*b*c); end
+        end
+
+        % Krümmungs-Check
+        if k > 1 && isfinite(TipCurvature(k-1)) && isfinite(kappa) ...
+                && abs(kappa - TipCurvature(k-1)) > curvThresh
+            clickTip(k, 'Krümmungssprung - bitte Spitze anklicken');
+            continue
+        end
+        % Zusammenhangs-Check: Hintergrund im Kreis muss EIN Gebiet sein
+        bgCC = bwconncomp(~M & Mask_workspace & Mask_Tip);
+        if bgCC.NumObjects > 1
+            clickTip(k, 'Suchkreis zerteilt - bitte Spitze anklicken');
+            continue
+        end
+
+        TipCoordinates(k, :) = [rowTip, colTip];
+        TipCurvature(k) = kappa;
+        Mask_Tip = makeCircle([rowTip, colTip], tipRadius);   % Kreis wandert mit
+
+        % Anzeige (nicht jeden Frame, damit es schnell bleibt)
+        if mod(k, 5) == 0 || k == N
+            showFrame(k);
+            set(hCross, 'XData', colTip, 'YData', rowTip);
+            showCircle([rowTip, colTip], tipRadius);
+            title(hAx, sprintf('Frame %d / %d   Tip-Position', k, N));
+            drawnow limitrate;
+        end
+        if mod(k, 200) == 0
+            fprintf('  %d / %d Frames\n', k, N);
+        end
     end
-    tubeFG = bwareaopen(bwLargest, 300);     % kleine Specks entfernen
+    if isvalid(hFig), close(hFig); end
+    fprintf('Tracking fertig: %d Frames per Klick gesetzt, %d ohne Tip.\n', ...
+        nnz(isManual), nnz(any(isnan(TipCoordinates), 2)));
 
-    % Lücken schließen (Radius an größte Lücke anpassen, größer = mehr Brücken)
-    gapCloseRadius = 1;
-    tubeFG_closed = imclose(tubeFG, strel('disk', gapCloseRadius));
-
-    % Die am stärksten langgestreckte Komponente als Draht wählen
-    cc = bwconncomp(tubeFG_closed);
-    if cc.NumObjects < 1
-        warning('Frame %d: kein Vordergrund gefunden - Tip = NaN.', n);
-        return
+    % ---------- verschachtelte Funktionen ----------
+    function fr = getFrameRGB(n)
+        fr = read(v, n);
+        if size(fr, 3) == 1, fr = repmat(fr, [1 1 3]); end
+        fr = im2uint8(fr);
     end
-    stats = regionprops(cc, 'MajorAxisLength');
-    [~, imax] = max([stats.MajorAxisLength]);
-    tubeMain = false(size(tubeFG_closed));
-    tubeMain(cc.PixelIdxList{imax}) = true;
 
-    skel = bwskel(tubeMain, 'MinBranchLength', 25);
-    [ey, ex] = find(bwmorph(skel, 'endpoints'));
-    if isempty(ex)
-        warning('Frame %d: kein Skelett-Endpunkt - Tip = NaN.', n);
-        return
+    function showFrame(n)
+        if isempty(img), img = getFrameRGB(n); end
+        set(hImg, 'CData', img);
     end
-    [H, W] = size(skel);
-    [~, iStart] = min(hypot(W - ex, H - ey));
-    tip = [ey(iStart), ex(iStart)];   % [row, col]
+
+    function showCircle(c, r)
+        set(hCircle, 'XData', c(2) + r*cos(theta), 'YData', c(1) + r*sin(theta));
+    end
+
+    function clickTip(n, msg)
+        warning('Frame %d: %s', n, msg);
+        figure(hFig);
+        showFrame(n);
+        set(hCross, 'XData', NaN, 'YData', NaN);
+        title(hAx, sprintf('Frame %d / %d: %s', n, N, msg));
+        drawnow;
+        [cT, rT] = ginput(1);
+        if isempty(cT), error('Keine Spitze angeklickt - Abbruch.'); end
+        rT = round(rT);  cT = round(cT);
+        TipCoordinates(n, :) = [rT, cT];
+        TipCurvature(n) = NaN;            % nach Klick keine verlässliche Krümmung
+        isManual(n) = true;
+        Mask_Tip = makeCircle([rT, cT], tipRadius);
+        set(hCross, 'XData', cT, 'YData', rT);
+        showCircle([rT, cT], tipRadius);
+        drawnow;
+    end
 end
 
 
@@ -417,9 +543,8 @@ end
 %   - Button "Nächster Ausreißer": springt zum nächsten Ausreißer-/NaN-Frame
 %   - "Fertig" / Escape / Fenster schließen : Kontrolle beenden
 % Kreuzfarbe: rot = automatisch, gelb = Ausreißer (interpoliert), grün = manuell.
-function [TipCoordinates, isManual] = reviewTipsVideo(v, maskDir, TipCoordinates, isOutlier, tVec)
+function [TipCoordinates, isManual] = reviewTipsVideo(v, maskDir, TipCoordinates, isOutlier, tVec, isManual)
     nImg     = size(TipCoordinates, 1);
-    isManual = false(nImg, 1);
     cur      = 1;
     showMask = false;
     isBusy   = false;
