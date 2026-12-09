@@ -82,85 +82,54 @@ if numel(maskListing) ~= ImageNummax
         numel(maskListing), ImageNummax, maskDir);
 end
 
-%% 2b. Masken während der Auswertung anzeigen? (kostet Zeit, nur zur Kontrolle)
-answer = questdlg('Schwarz/Weiß-Maske jedes Frames anzeigen (Kontrolle der Segmentierung)?', ...
-    'Maskenkontrolle', 'Anzeigen', 'Nicht anzeigen', 'Nicht anzeigen');
-showMasks = strcmp(answer, 'Anzeigen');   % Fenster geschlossen -> nicht anzeigen
+%% 2b. Gespeicherte Tip-Trajektorie laden oder neu tracken?
+% Pro Video wird die (kontrollierte) Tip-Zuweisung als .mat gespeichert.
+% Nur wenn eine solche Datei existiert, wird gefragt; sonst direkt neu.
+trajFile = fullfile(vidDir, [vidName '_tip_trajectory.mat']);
+useExisting = false;
+if isfile(trajFile)
+    choice = questdlg(['Für dieses Video existiert bereits eine gespeicherte ', ...
+        'Tip-Zuweisung. Alte verwenden oder neu tracken und kontrollieren?'], ...
+        'Tip-Zuweisung laden', 'Alte verwenden', 'Neu tracken', 'Alte verwenden');
+    useExisting = strcmp(choice, 'Alte verwenden');
+end
 
+if useExisting
+    S = load(trajFile, 'TipCoordinates', 'isOutlier', 'isManual');
+    if size(S.TipCoordinates, 1) ~= ImageNummax
+        error('Gespeicherte Tip-Zuweisung (%d Frames) passt nicht zum Video (%d Frames): %s', ...
+            size(S.TipCoordinates, 1), ImageNummax, trajFile);
+    end
+    TipCoordinates = S.TipCoordinates;
+    isOutlier      = S.isOutlier;
+    isManual       = S.isManual;
+    fprintf('Gespeicherte Tip-Zuweisung geladen: %s (%d Frames manuell gesetzt)\n', ...
+        trajFile, nnz(isManual));
+else
 
 TipCoordinates = nan(ImageNummax, 2);   % [row, col] je Frame (wie tip_track_matching_spline.m)
 
-
 %% 3. Hauptschleife über alle Frames (Segmentierung IDENTISCH zu kruemung_jinhan_v2_luca.m)
 fprintf('Tracke die Spitze in %d Frames ...\n', ImageNummax);
+hWait = waitbar(0, sprintf('Tracke die Spitze: 0 / %d Frames', ImageNummax), ...
+    'Name', 'Tip-Tracking');
 for n = 1:ImageNummax
     % --- SAM-2-Segmentierung laden (vorberechnet mit segment_wire_sam2.py) ---
     % PNG-Maske des Frames: weiß (255) = Draht, schwarz (0) = Hintergrund.
     maskFile = fullfile(maskDir, sprintf('frame_%05d.png', n));
-    tubeFG   = imread(maskFile) > 0;   % true = Draht
+    TipCoordinates(n, :) = findTipInMask(imread(maskFile) > 0, n);
 
-    % --- Nur die größte zusammenhängende Fläche behalten (weiß), Rest schwarz ---
-    bwLargest = false(size(tubeFG));
-    ccDisp = bwconncomp(tubeFG);
-    if ccDisp.NumObjects >= 1
-        areas = cellfun(@numel, ccDisp.PixelIdxList);
-        [~, iBig] = max(areas);
-        bwLargest(ccDisp.PixelIdxList{iBig}) = true;
-    end
-    tubeFG = bwLargest;
-
-    % --- Skelettierung mit Lückenschließung (IDENTISCH zu kruemung_jinhan_v2_luca.m) ---
-
-    tubeFG = bwareaopen(tubeFG, 300);     % kleine Specks entfernen
-
-    % Lücken schließen (Radius an größte Lücke anpassen, größer = mehr Brücken)
-    gapCloseRadius = 1;
-    tubeFG_closed = imclose(tubeFG, strel('disk', gapCloseRadius));
-
-    % Die am stärksten langgestreckte Komponente als Draht wählen
-    % -> größte Hauptachsenlänge (MajorAxisLength) statt größter Fläche.
-    %    Robust gegen kompakte/runde Blasen, auch wenn diese dunkler sind
-    %    oder mehr Fläche haben als ein kurzes Drahtstück.
-    cc = bwconncomp(tubeFG_closed);
-    if cc.NumObjects >= 1
-        stats = regionprops(cc, 'MajorAxisLength');
-        [~, imax] = max([stats.MajorAxisLength]);
-        tubeMain = false(size(tubeFG_closed));
-        tubeMain(cc.PixelIdxList{imax}) = true;
-
-        % Skelettieren
-        skel = bwskel(tubeMain, 'MinBranchLength', 25);
-
-        endpts   = bwmorph(skel, 'endpoints');
-        [ey, ex] = find(endpts);
-
-        if ~isempty(ex)
-            % SPITZE (freies, gekrümmtes Ende) = Skelett-Endpunkt mit dem
-            % kleinsten Abstand zur Bildecke unten rechts
-            [H, W] = size(skel);
-            [~, iStart] = min(hypot(W - ex, H - ey));
-            TipCoordinates(n, :) = [ey(iStart), ex(iStart)];   % [row, col]
-        else
-            warning('Frame %d: kein Skelett-Endpunkt - Tip = NaN.', n);
+    if mod(n, 25) == 0 || n == ImageNummax
+        if isvalid(hWait)
+            waitbar(n / ImageNummax, hWait, ...
+                sprintf('Tracke die Spitze: %d / %d Frames', n, ImageNummax));
         end
-    else
-        warning('Frame %d: kein Vordergrund gefunden - Tip = NaN.', n);
-    end
-
-    if showMasks
-        figure(1)
-        imshow(tubeFG);
-        hold on;
-        plot(TipCoordinates(n, 2), TipCoordinates(n, 1), 'r+', 'MarkerSize', 15, 'LineWidth', 2);
-        hold off;
-        title(sprintf('Maske + Tip, Frame %d / %d', n, ImageNummax));
-        drawnow;
-    end
-
-    if mod(n, 200) == 0
-        fprintf('  %d / %d Frames\n', n, ImageNummax);
+        if mod(n, 200) == 0
+            fprintf('  %d / %d Frames\n', n, ImageNummax);
+        end
     end
 end
+if isvalid(hWait), delete(hWait); end
 
 %% 4. Ausreißerframes: Tip-Sprünge erkennen und durch Nachbarn ersetzen
 % Zeile und Spalte werden getrennt geprüft (wie die mittlere Krümmung in
@@ -182,6 +151,22 @@ if any(isOutlier)
 else
     fprintf('Keine Ausreisserframes erkannt.\n');
 end
+
+%% 4b. Manuelle Kontrolle/Korrektur der Tip-Zuweisung (wie tip_track_matching_spline.m)
+% Fenster mit dem Video und dem roten Kreuz je Frame. Per Klick ins Bild wird
+% der Tip des aktuellen Frames neu gesetzt (grünes Kreuz = manuell).
+% Erst nach Klick auf "Fertig" (oder Schließen des Fensters) läuft das Programm weiter.
+[TipCoordinates, isManual] = reviewTipsVideo(v, maskDir, TipCoordinates, isOutlier, tVec);
+isOutlier(isManual) = false;   % manuell gesetzte Frames sind keine Ausreißer mehr
+if any(isManual)
+    fprintf('Manuell gesetzte Tips: %d Frames\n', nnz(isManual));
+end
+
+% --- Kontrollierte Tip-Zuweisung speichern (für den nächsten Programmstart) ---
+save(trajFile, 'TipCoordinates', 'TipRaw', 'isOutlier', 'isManual', 'tVec');
+fprintf('Tip-Zuweisung gespeichert: %s\n', trajFile);
+end
+
 nNoTip = nnz(any(isnan(TipCoordinates), 2));
 if nNoTip > 0
     fprintf('Frames ohne Tip (NaN, Lücke im Plot): %d\n', nNoTip);
@@ -363,6 +348,202 @@ addlistener(hSlider, 'Value', 'PostSet', ...
 
 % Erstes Bild anzeigen
 drawFrameTip(hAx, v, 1, TipCoordinates, refX, refY, progPct, tVec, isOutlier);
+
+
+%% Lokale Funktion: Tip aus einer SAM-2-Maske bestimmen
+% Bereinigung und Skelettierung IDENTISCH zu kruemung_jinhan_v2_luca.m.
+% Tip = Skelett-Endpunkt mit dem kleinsten Abstand zur Bildecke unten rechts.
+% Rückgabe [row, col], [NaN NaN] wenn nichts gefunden.
+function tip = findTipInMask(tubeFG, n)
+    tip = [NaN NaN];
+
+    % --- Nur die größte zusammenhängende Fläche behalten (weiß), Rest schwarz ---
+    bwLargest = false(size(tubeFG));
+    ccDisp = bwconncomp(tubeFG);
+    if ccDisp.NumObjects >= 1
+        areas = cellfun(@numel, ccDisp.PixelIdxList);
+        [~, iBig] = max(areas);
+        bwLargest(ccDisp.PixelIdxList{iBig}) = true;
+    end
+    tubeFG = bwareaopen(bwLargest, 300);     % kleine Specks entfernen
+
+    % Lücken schließen (Radius an größte Lücke anpassen, größer = mehr Brücken)
+    gapCloseRadius = 1;
+    tubeFG_closed = imclose(tubeFG, strel('disk', gapCloseRadius));
+
+    % Die am stärksten langgestreckte Komponente als Draht wählen
+    cc = bwconncomp(tubeFG_closed);
+    if cc.NumObjects < 1
+        warning('Frame %d: kein Vordergrund gefunden - Tip = NaN.', n);
+        return
+    end
+    stats = regionprops(cc, 'MajorAxisLength');
+    [~, imax] = max([stats.MajorAxisLength]);
+    tubeMain = false(size(tubeFG_closed));
+    tubeMain(cc.PixelIdxList{imax}) = true;
+
+    skel = bwskel(tubeMain, 'MinBranchLength', 25);
+    [ey, ex] = find(bwmorph(skel, 'endpoints'));
+    if isempty(ex)
+        warning('Frame %d: kein Skelett-Endpunkt - Tip = NaN.', n);
+        return
+    end
+    [H, W] = size(skel);
+    [~, iStart] = min(hypot(W - ex, H - ey));
+    tip = [ey(iStart), ex(iStart)];   % [row, col]
+end
+
+
+%% Lokale Funktion: manuelle Kontrolle/Korrektur der Tip-Zuweisung (Video)
+% Wie reviewTips in tip_track_matching_spline.m, aber für Videoframes.
+% Bedienung:
+%   - Pfeil rechts / links : nächster / vorheriger Frame
+%   - Pfeil hoch / runter  : 10 Frames vor / zurück
+%   - Slider               : schnell durch das Video
+%   - Linksklick ins Bild  : Tip des aktuellen Frames auf die Klickstelle setzen
+%   - Taste m / Button "Maske" : zwischen Originalbild und SAM-2-Maske wechseln
+%   - Button "Nächster Ausreißer": springt zum nächsten Ausreißer-/NaN-Frame
+%   - "Fertig" / Escape / Fenster schließen : Kontrolle beenden
+% Kreuzfarbe: rot = automatisch, gelb = Ausreißer (interpoliert), grün = manuell.
+function [TipCoordinates, isManual] = reviewTipsVideo(v, maskDir, TipCoordinates, isOutlier, tVec)
+    nImg     = size(TipCoordinates, 1);
+    isManual = false(nImg, 1);
+    cur      = 1;
+    showMask = false;
+    isBusy   = false;
+
+    hFig = figure('Name', 'Tip-Kontrolle', 'NumberTitle', 'off');
+    hAx  = axes('Parent', hFig, 'Position', [0.05 0.14 0.9 0.76]);
+
+    % Bild + Marker EINMAL anlegen, danach nur noch Daten aktualisieren
+    hImg = imshow(getImage(1), 'Parent', hAx);
+    hold(hAx, 'on');
+    hCross = plot(hAx, NaN, NaN, '+', 'MarkerSize', 18, 'LineWidth', 2, ...
+        'PickableParts', 'none');     % Klicks gehen durch den Marker aufs Bild
+    hold(hAx, 'off');
+    hTitle = title(hAx, '');
+
+    set(hImg, 'ButtonDownFcn', @onClick);        % Klick aufs Bild
+    set(hFig, 'WindowKeyPressFcn', @onKey);      % Pfeiltasten
+    set(hFig, 'CloseRequestFcn', @(s,e) onClose());
+
+    % Slider zum schnellen Springen
+    if nImg > 1
+        smallStep = 1/(nImg-1);
+        sliderStep = [smallStep, max(smallStep, 10/(nImg-1))];
+    else
+        sliderStep = [1 1];
+    end
+    hSlider = uicontrol('Parent', hFig, 'Style', 'slider', ...
+        'Units', 'normalized', 'Position', [0.05 0.07 0.9 0.04], ...
+        'Min', 1, 'Max', max(nImg, 2), 'Value', 1, 'SliderStep', sliderStep, ...
+        'Callback', @(s,e) gotoFrame(round(s.Value)));
+
+    % Buttons
+    uicontrol('Parent', hFig, 'Style', 'pushbutton', 'String', 'Maske ein/aus', ...
+        'Units', 'normalized', 'Position', [0.05 0.01 0.18 0.05], ...
+        'Callback', @(s,e) toggleMask());
+    uicontrol('Parent', hFig, 'Style', 'pushbutton', 'String', 'Nächster Ausreißer', ...
+        'Units', 'normalized', 'Position', [0.25 0.01 0.22 0.05], ...
+        'Callback', @(s,e) nextSuspicious());
+    uicontrol('Parent', hFig, 'Style', 'pushbutton', 'String', 'Fertig', ...
+        'Units', 'normalized', 'Position', [0.81 0.01 0.14 0.05], ...
+        'FontWeight', 'bold', 'Callback', @(s,e) onClose());
+
+    redraw();
+    uiwait(hFig);   % blockiert, bis das Fenster geschlossen / "Fertig" gedrückt wird
+
+    % ---------- verschachtelte Funktionen ----------
+    function img = getImage(n)
+        if showMask
+            m = imread(fullfile(maskDir, sprintf('frame_%05d.png', n))) > 0;
+            img = repmat(uint8(m) * 255, [1 1 3]);
+        else
+            img = read(v, n);
+            if size(img, 3) == 1
+                img = repmat(img, [1 1 3]);
+            end
+            img = im2uint8(img);
+        end
+    end
+
+    function redraw()
+        if isBusy, return; end
+        isBusy = true;
+        set(hImg, 'CData', getImage(cur));
+        tc = TipCoordinates(cur, :);
+        if all(isfinite(tc))
+            if isManual(cur)
+                col = 'g';  st = 'manuell gesetzt';
+            elseif isOutlier(cur)
+                col = 'y';  st = 'Ausreißer (interpoliert)';
+            else
+                col = 'r';  st = 'automatisch';
+            end
+            set(hCross, 'XData', tc(2), 'YData', tc(1), 'Color', col);
+            statusStr = sprintf('Tip = (%.0f, %.0f) %s', tc(2), tc(1), st);
+        else
+            set(hCross, 'XData', NaN, 'YData', NaN);
+            statusStr = 'kein Tip gefunden';
+        end
+        if showMask, viewStr = 'Maske'; else, viewStr = 'Original'; end
+        set(hTitle, 'String', sprintf(['Frame %d / %d   t = %.4f s   |   %s   [%s]\n', ...
+            '\\leftarrow/\\rightarrow = 1 Frame   \\uparrow/\\downarrow = 10 Frames   ', ...
+            'Klick = Tip setzen   m = Maske   Fertig = weiter'], ...
+            cur, nImg, tVec(cur), statusStr, viewStr));
+        set(hSlider, 'Value', cur);
+        drawnow limitrate;
+        isBusy = false;
+    end
+
+    function gotoFrame(idx)
+        cur = min(max(round(idx), 1), nImg);
+        redraw();
+    end
+
+    function toggleMask()
+        showMask = ~showMask;
+        redraw();
+    end
+
+    function nextSuspicious()
+        susp = find((isOutlier | any(~isfinite(TipCoordinates), 2)) & ~isManual);
+        nxt  = susp(susp > cur);
+        if isempty(nxt)
+            nxt = susp;   % von vorne
+        end
+        if isempty(nxt)
+            set(hTitle, 'String', 'Keine (weiteren) Ausreißer oder Frames ohne Tip.');
+        else
+            gotoFrame(nxt(1));
+        end
+    end
+
+    function onKey(~, evt)
+        switch evt.Key
+            case 'rightarrow', gotoFrame(cur + 1);
+            case 'leftarrow',  gotoFrame(cur - 1);
+            case 'uparrow',    gotoFrame(cur + 10);
+            case 'downarrow',  gotoFrame(cur - 10);
+            case 'm',          toggleMask();
+            case 'escape',     onClose();
+        end
+    end
+
+    function onClick(~, ~)
+        cp = get(hAx, 'CurrentPoint');
+        TipCoordinates(cur, :) = [round(cp(1,2)), round(cp(1,1))];   % [row, col]
+        isManual(cur) = true;
+        redraw();          % Marker sofort an die neue Stelle
+    end
+
+    function onClose()
+        if isvalid(hFig)
+            uiresume(hFig);
+            delete(hFig);
+        end
+    end
+end
 
 
 %% Lokale Funktion: ein Frame mit Tip und Trajektorie zeichnen
