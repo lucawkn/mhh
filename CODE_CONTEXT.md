@@ -66,8 +66,8 @@ Cochlea-Elektrode beim Einführen ins Cochleamodell.
   (Segment Anything Model 2, Meta) den Draht **einmalig** pro Video bzw.
   Bilderordner und legt die Masken als PNGs in `<name>_sam2_masks\frame_%05d.png`
   ab (1-basiert, alphabetisch sortiert = identisch zur `imageDatastore`-/
-  Frame-Reihenfolge in MATLAB). `kruemung.m` und `tip_track_matching_spline.m`
-  (JPG-Ordner) sowie `kruemung_jinhan.m` (AVI) **laden** diese Masken dann, statt
+  Frame-Reihenfolge in MATLAB). `kruemung.m`, `tip_track_matching_spline.m` und
+  `tip_track_matching_spline_batch.m` (JPG-Ordner) sowie `kruemung_jinhan.m` (AVI) **laden** diese Masken dann, statt
   selbst zu binarisieren (`tip_track_matching_spline.m` invertiert die Maske,
   damit die Tracking-Konvention Draht = 0 erhalten bleibt). Einrichtung
   und Bedienung: siehe `README_SAM2.md`.
@@ -382,7 +382,7 @@ Aktivierung).
 1. JPG-Ordner wählen, SAM-2-Masken aus `<ordner>_sam2_masks` laden (Anzahl muss
    zur Bildanzahl passen) und invertieren (Draht = 0); Graustufen + `medfilt2`
    nur noch zur Anzeige. (Früher: Binarisierung mit `level=0.55`; die Batch-
-   Variante `tip_track_matching_spline_batch.m` binarisiert weiterhin so.)
+   Variante `tip_track_matching_spline_batch.m` lädt die Masken genauso.)
 2. Trajektorie laden oder neu (`tip_trajectory.mat` enthält
    `TipCoordinates`, `T`, `t_rel`).
 3. Manuelle Maskenerzeugung: Workspace-Rechteck (`drawrectangle`) + Tip-Klick

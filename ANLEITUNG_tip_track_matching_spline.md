@@ -160,8 +160,12 @@ Wurde der Ordner schon für `kruemung.m` segmentiert, entfällt Schritt 0.
 ## 8. Varianten im Repository
 
 - **`tip_track_matching_spline_batch.m`**: wie oben, aber für einen
-  Überordner mit mehreren Bilderordnern. **Achtung:** Diese Variante
-  binarisiert noch mit festem Schwellwert (`level = 0.55`) statt die SAM-2-Masken zu verwenden.
+  Überordner mit mehreren Bilderordnern.
+  - Sie nutzt ebenfalls die SAM-2-Masken. Vorher in `segment_wire_sam2.py`
+    „Mehrere Bilderordner“ mit demselben Überordner wählen.
+  - Fehlen für einen Ordner die Masken, steht das gleich zu Beginn in der
+    Konsole. Dieser Ordner wird dann übersprungen (As = Af = NaN in der CSV),
+    außer es wird eine gespeicherte Trajektorie verwendet.
   - Es gibt je Bilderordner einen Plot.
   - As/Af aller Ordner werden als CSV gespeichert, mit den Spalten Bilderordner, As und Af.
   - Ob alte Trajektorien verwendet werden, wird einmal am Anfang gefragt.

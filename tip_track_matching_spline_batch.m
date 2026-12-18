@@ -22,6 +22,13 @@
 %    sind die bisherigen Ergebnisse schon gespeichert). Fehlgeschlagene
 %    Ordner stehen mit As = Af = NaN darin.
 %
+% Segmentierung: wie im Einzelskript werden die SAM-2-Masken geladen (statt zu
+% binarisieren). Vorher einmal segment_wire_sam2.py -> "Bilderordner (.jpg)" ->
+% "Mehrere Bilderordner" mit demselben Überordner ausführen; die Masken liegen
+% dann je Bilderordner in <ordnername>_sam2_masks im Überordner. Ordner ohne
+% (passende) Masken werden mit Fehlermeldung übersprungen (As = Af = NaN),
+% außer für sie wird eine gespeicherte Trajektorie verwendet.
+%
 % Gespeicherte Trajektorien: Existiert in mindestens einem Bilderordner schon
 % eine tip_trajectory.mat, wird EINMAL zu Beginn gefragt: für alle die alte
 % verwenden, für alle neu zuweisen oder pro Ordner einzeln fragen.
@@ -55,6 +62,17 @@ fprintf('Ergebnis-CSV: %s\n', csvFile);
 fprintf('============================================================\n');
 for i = 1:nFolders
     fprintf('  - %s\n', folderNames{i});
+end
+
+% SAM-2-Masken vorab prüfen (nur Hinweis; Abbruch erst im jeweiligen Ordner)
+hasMasks = cellfun(@(nm) isfolder(fullfile(batchDir, [nm '_sam2_masks'])), folderNames);
+if any(~hasMasks)
+    fprintf(2, ['\nACHTUNG: Für %d Bilderordner fehlen die SAM-2-Masken ' ...
+        '(<ordnername>_sam2_masks) - neu zuweisen ist dort nicht möglich:\n'], nnz(~hasMasks));
+    for i = find(~hasMasks).'
+        fprintf(2, '  - %s\n', folderNames{i});
+    end
+    fprintf(2, 'Vorher segment_wire_sam2.py ausführen (siehe README_SAM2.md).\n');
 end
 
 %% Gespeicherte Trajektorien: einmal für alle Ordner fragen
@@ -137,6 +155,20 @@ function [As, Af, msg] = processTipFolder(ImgPath, folderName, label, trajMode, 
         % Get number of images
         ImageNummax = numel(imds.Files);
 
+        % --- SAM-2-Masken prüfen (müssen vorab mit segment_wire_sam2.py erzeugt sein) ---
+        [parentDir, imgFolderName] = fileparts(ImgPath);
+        maskDir = fullfile(parentDir, [imgFolderName '_sam2_masks']);
+        if ~isfolder(maskDir)
+            error(['Keine SAM-2-Masken gefunden: %s - bitte zuerst segment_wire_sam2.py ' ...
+                   'für diesen Bilderordner ausführen (siehe README_SAM2.md).'], maskDir);
+        end
+        maskListing = dir(fullfile(maskDir, 'frame_*.png'));
+        if numel(maskListing) ~= ImageNummax
+            error(['Maskenanzahl (%d) passt nicht zur Bildanzahl (%d) in %s - ' ...
+                   'bitte segment_wire_sam2.py für diesen Ordner erneut ausführen.'], ...
+                numel(maskListing), ImageNummax, maskDir);
+        end
+
         % --- Temperaturen und Zeitstempel aus den Dateinamen lesen ---
         % Dateiname-Format: yyyyMMdd_HHmmss_..._<Temperatur mit '-' statt '.'>.jpg
         % So lässt sich der Aufwärmvorgang (Anfang bis höchste Temperatur) bestimmen.
@@ -178,15 +210,19 @@ function [As, Af, msg] = processTipFolder(ImgPath, folderName, label, trajMode, 
             % Apply median filter (3x3 window)
             grayImgFiltered = medfilt2(grayImg, [3 3]);
 
-            % Binarize image (threshold)
-            level = 0.55; %[0,1]
-            bwImg = imbinarize(grayImgFiltered, level);
+            % --- SAM-2-Segmentierung laden (statt Binarisierung, wie Einzelskript) ---
+            % PNG-Maske: weiß = Draht -> invertieren, damit die Tracking-Konvention
+            % (Draht SCHWARZ = 0, Hintergrund weiß = 1) erhalten bleibt.
+            maskFile = fullfile(maskDir, sprintf('frame_%05d.png', n));
+            wireMask = imread(maskFile) > 0;
+            if ndims(wireMask) == 3, wireMask = any(wireMask, 3); end
+            bwImg = ~wireMask;                       % Draht = 0 (schwarz), Hintergrund = 1
 
             % Save into structure array
             [~, name, ext] = fileparts(imds.Files{n});
             ImageData(n).name = [name, ext];         % File name
             ImageData(n).gray = grayImgFiltered;     % Grayscale + median filtered image
-            ImageData(n).bw = bwImg;                 % Binarized image
+            ImageData(n).bw = bwImg;                 % SAM-2-Maske (invertiert: Draht = 0)
             ImageData(n).path = imds.Files{n};       % Full path
         end
 
