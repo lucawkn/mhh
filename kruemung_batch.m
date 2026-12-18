@@ -273,10 +273,10 @@ function [As, Af, msg] = processFolder(ImgPath, folderName, label, P, hLive, sho
 
     end
 
-    [Tu, ~, ic] = unique(T(1:end-10));                          % Tu: eindeutige Temperaturen (sortiert)
+    [Tu, ~, ic] = unique(T);                                   % Tu: eindeutige Temperaturen (sortiert), alle Bilder
     mean_kappa_vec = [ImageData.mean_kappa].';
     mean_kappa_vec = mean_kappa_vec/max(mean_kappa_vec, [], 'omitnan');
-    kappaMean   = accumarray(ic, mean_kappa_vec(1:end-10), [], @(x) mean(x, 'omitnan'));
+    kappaMean   = accumarray(ic, mean_kappa_vec, [], @(x) mean(x, 'omitnan'));
     fprintf('%s: Spline-Fit mittlerer RMS-Abstand = %.2f px (max %.2f px)\n', ...
         folderName, mean([ImageData.fitRMS], 'omitnan'), max([ImageData.fitRMS]));
 

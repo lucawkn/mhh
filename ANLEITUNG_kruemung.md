@@ -71,7 +71,7 @@ nahe der Spitze gekrümmt ist** (mittlere Krümmung). Daraus entsteht eine Kurve
 7. **Kurve über der Temperatur:**
    - Alle Werte werden auf das Maximum normiert (0 … 1).
    - Bei mehreren Bildern mit derselben Temperatur wird gemittelt.
-   - Die **letzten 10 Bilder** der Serie werden dabei nicht verwendet.
+   - Verwendet werden **alle Bilder** der Serie.
 8. **As / Af:**
    - An die Kurve wird ein Modell aus **drei geraden Abschnitten** angepasst:
      Plateau, Anstieg, Plateau.

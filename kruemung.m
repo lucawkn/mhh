@@ -197,10 +197,10 @@ for n = 1:ImageNummax
 
 end
 
-[Tu, ~, ic] = unique(T(1:end-10));                          % Tu: eindeutige Temperaturen (sortiert)
+[Tu, ~, ic] = unique(T);                                   % Tu: eindeutige Temperaturen (sortiert), alle Bilder
 mean_kappa_vec = [ImageData.mean_kappa].';
 mean_kappa_vec = mean_kappa_vec/max(mean_kappa_vec, [], 'omitnan');
-kappaMean   = accumarray(ic, mean_kappa_vec(1:end-10), [], @(x) mean(x, 'omitnan'));
+kappaMean   = accumarray(ic, mean_kappa_vec, [], @(x) mean(x, 'omitnan'));
 figure(2)
 plot(Tu, kappaMean,'LineWidth',2,'Color',[0.8, 0.2, 0.6]);
 xlabel('Temperatur [°C]');
