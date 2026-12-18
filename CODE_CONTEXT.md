@@ -396,13 +396,17 @@ Aktivierung).
    manuelle Kontrolle (hier noch mit Slider; `cochlea_model_tracking2.m` hat
    dagegen KEINE manuelle Kontrolle mehr — vollautomatisch). Klick setzt Tip
    neu, "Bestätigen" beendet.
-6. `figure(3)`: Trajektorie (Punkte, Linie, Spline). Achsen fest `1280×960`.
-7. **Äquidistante Punkte** (`figure(4)`): Kurve dicht splinen und Punkte mit
-   konstantem euklidischem Sehnenabstand `d=5 px` per Kreis-Segment-Schnitt
-   erzeugen (`TipCoordsEqui`).
-8. **Fortschritt über Temperatur** (`figure(5)`): jeder Messpunkt wird dem
-   nächstgelegenen Referenzpunkt zugeordnet → Anteil `0..100 %` der Trajektorie
-   über `T`.
+6. **Geglättete Trajektorie** (`smoothTrajectory`): glättende kubische
+   Least-Squares-Spline (`fitSplineLSQ` wie `kruemung.m`, `trajKnotSpacing=40 px`)
+   durch alle Tip-Positionen; Parameter = Weglänge der mit `movmean` (15 Frames)
+   vorgeglätteten Positionen. `figure(3)`: Messpunkte + geglättete Kurve.
+   Achsen fest `1280×960`.
+7. **Projektion** (`projectOntoCurve`, `figure(4)`): jeder Messpunkt wird exakt
+   auf die dichte Kurve (2000 Punkte) projiziert; Fortschritt = Bogenlänge bis
+   zum Fußpunkt / Gesamtlänge. (Früher: interpolierende Spline über die
+   Bildnummer, Abtastung mit konstantem Abstand `d=5 px`, nächster Abtastpunkt.)
+8. **Fortschritt über Temperatur** (`figure(5)`): Anteil `0..100 %` der
+   Trajektorie über `T`.
    - **Aufwärmphase (neu):** ausgewertet werden nur die Frames `1..kMax` bis zur
      **höchsten gemessenen Temperatur** (der Abkühl-/Rückweg wird abgeschnitten).
 9. **3-Segment-Regression** (`figure(6)`): stückweise lineare Anpassung

@@ -92,12 +92,14 @@ Wurde der Ordner schon für `kruemung.m` segmentiert, entfällt Schritt 0.
      Bewegung vorhergesagt und mit größerem Kreis gesucht. Klappt das nicht, kommt die Nachfrage.
    - Ändert sich die Krümmung an der Spitze sprunghaft, kommt die Nachfrage.
    - Wird der Suchkreis durch den Draht in mehrere Teile zerlegt, kommt die Nachfrage.
-5. **Trajektorie:**
-   - Durch alle Spitzenpositionen wird in zeitlicher Reihenfolge eine glatte Kurve gelegt.
-   - Auf dieser Kurve werden Punkte in **gleichem Abstand (5 px)** verteilt. Das ist die Referenzbahn.
+5. **Trajektorie (geglättet):**
+   - Durch alle Spitzenpositionen wird in zeitlicher Reihenfolge eine **glättende** Kurve gelegt (Spline).
+   - Sie geht *nicht* exakt durch jeden Messpunkt, sondern mittelt das
+     Messrauschen heraus. Das Zittern der Spitze macht die Bahn dadurch nicht künstlich länger.
+   - Die Kurve wird über ihre **Weglänge** normiert: 0 = Start, 1 = Ende.
 6. **Fortschritt:**
-   - Für jedes Bild wird der nächstgelegene Punkt der Referenzbahn gesucht.
-   - Dessen Position entlang der Bahn ergibt den Fortschritt: 0 % = Start, 100 % = Ende der Bahn.
+   - Jede gemessene Spitzenposition wird **exakt auf die geglättete Kurve projiziert**, also auf den nächsten Punkt der Kurve.
+   - Die Weglänge vom Start bis zu diesem Punkt, geteilt durch die Gesamtlänge, ist der Fortschritt: 0 % = Start, 100 % = Ende der Bahn.
 7. **As / Af:**
    - Die Kurve wird mit 0 % bis −25 °C und mit 100 % bis 90 °C verlängert.
    - Dann wird ein Modell aus **drei geraden Abschnitten** angepasst. Es
@@ -115,13 +117,13 @@ Wurde der Ordner schon für `kruemung.m` segmentiert, entfällt Schritt 0.
 | Figure 1 | Tracking: aktuelles Bild mit gefundener Spitze (rotes Kreuz) |
 | „Tip-Kontrolle“ | Kontrolle und Korrektur der Spitzen (siehe Schritt 7) |
 | Figure 3 | Tip-Trajektorie: alle Spitzenpositionen (rot) und die geglättete Bahn (blau) |
-| Figure 4 | Referenzbahn mit Punkten im gleichen Abstand d = 5 px |
+| Figure 4 | Projektion: gemessene Spitzen (rot), ihre Fußpunkte auf der geglätteten Bahn (grün), graue Verbindungslinien, Start (grünes Quadrat) und Ende (rotes Quadrat) |
 | Figure 5 | Fortschritt der Spitze [%] über der Temperatur |
 | Figure 6 | Wie Figure 5, zusätzlich der 3-Segment-Fit (grün) |
 
 **Konsole**
 - Anzahl der Aufwärmbilder, maximale Temperatur und Anzahl der ignorierten Abkühlbilder.
-- Kontrolle der Punktabstände der Referenzbahn (min/max ≈ 5 px).
+- Länge der geglätteten Bahn [px], Anzahl der Knoten und mittlerer Abstand der Messpunkte zur Kurve. Bei sauberem Tracking sind das wenige Pixel. Größere Werte deuten auf falsche Spitzen oder zu starke Glättung hin.
 - `As = …` und `Af = …` in °C.
 
 **Dateien**
@@ -138,7 +140,7 @@ Wurde der Ordner schon für `kruemung.m` segmentiert, entfällt Schritt 0.
 |---|---|---|
 | `tipRadius` | 25 | Radius des Suchkreises um die Spitze [px] |
 | `curvatureThreshold` | 0,06 | Ab dieser Krümmungsänderung zum Vorbild wird nach einem Klick gefragt |
-| `d` | 5 | Abstand der Punkte auf der Referenzbahn [px] |
+| `trajKnotSpacing` | 40 | Glättung der Bahn: größer = glatter, kleiner = folgt den Messpunkten enger [px Weglänge] |
 | `defaultPath` | Pfad auf M:\ | Ordner, in dem der Auswahldialog startet |
 
 ---
@@ -153,6 +155,7 @@ Wurde der Ordner schon für `kruemung.m` segmentiert, entfällt Schritt 0.
 | Klicks oder Buttons reagieren nicht | Meist hängt ein unsichtbarer Dialog aus einem früheren Lauf. MATLAB neu starten. |
 | Programm fragt sehr oft nach einem Klick | Die Spitze bewegt sich stark, oder die Segmentierung ist in einigen Bildern schlecht. Masken prüfen und den Ordner gegebenenfalls mit zusätzlichen Klicks in `segment_wire_sam2.py` neu segmentieren. Bei häufigen Krümmungs-Meldungen `curvatureThreshold` erhöhen. |
 | Fortschrittskurve springt | Einzelne Spitzen sind falsch. Mit „Neu zuweisen“ starten und im Kontrollfenster korrigieren. |
+| Geglättete Bahn (Figure 3/4) schneidet Kurven ab oder ist wellig | `trajKnotSpacing` verkleinern bzw. vergrößern. |
 | Weniger Bilder ausgewertet als im Ordner | Gewollt: Nur der Aufwärmvorgang bis zur höchsten Temperatur wird verwendet. |
 
 ---

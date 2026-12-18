@@ -574,106 +574,68 @@ TipCoordinates = reviewTips(ImageData, TipCoordinates);
 end
 
 
-%% Visualize Tip trajectory
+%% Geglättete Trajektorie + Projektion der Messpunkte
+% 1. Durch alle gemessenen Tip-Positionen (Frame-Reihenfolge) wird eine
+%    GLÄTTENDE Least-Squares-Spline gelegt (Parameter = Weglänge, wie in
+%    kruemung.m), die nicht durch jeden Messpunkt geht -> Rauschen fällt heraus.
+% 2. Die Kurve wird über ihre Bogenlänge normiert: 0 = Start, 1 = Ende.
+% 3. Jeder Messpunkt wird EXAKT auf die Kurve projiziert (nächster Punkt);
+%    Fortschritt = Bogenlänge bis zum Fußpunkt / Gesamtlänge.
+%    (Ersetzt das frühere Abtasten mit konstantem Abstand d = 5 px und die
+%    Zuordnung zum nächsten Abtastpunkt: keine ±d/2-Stufen mehr.)
+trajKnotSpacing = 40;   % Knotenabstand der Glättung [px Weg]: größer = glatter
+trajParamIter   = 3;    % Fußpunkt-Iterationen des Fits (wie kruemung.m)
+
 % Extract valid Tip coordinates (non-zero and not NaN)
 validIdx = all(TipCoordinates ~= 0, 2) & ~any(isnan(TipCoordinates), 2);
 TipCoordsValid = TipCoordinates(validIdx, :);
+measX = TipCoordsValid(:, 2);   % x = Spalte
+measY = TipCoordsValid(:, 1);   % y = Zeile
 
-if ~isempty(TipCoordsValid)
+[xDense, yDense, sDense, L_traj, rmsTraj, nKnotsTraj] = smoothTrajectory(measX, measY, ...
+    trajKnotSpacing, trajParamIter);
+[sProj, xProj, yProj, dProj] = projectOntoCurve(xDense, yDense, sDense, measX, measY);
+fprintf(['Geglättete Trajektorie: Länge %.1f px, %d Knoten, mittlerer Abstand ', ...
+    'Messpunkte <-> Kurve %.2f px (max %.2f px)\n'], L_traj, nKnotsTraj, rmsTraj, max(dProj));
+
+%% Visualize Tip trajectory
+if ~isempty(measX)
     figure(3);
     hold on;
     axis([1 1280 1 960]);
     axis ij; %Image Coordinate System (Row = Y Down)
     grid on;
-    title('Tip Trajectory');
+    title('Tip Trajectory (rot = gemessen, blau = geglättet)');
     xlabel('Column (x)');
     ylabel('Row (y)');
-
-    plot(TipCoordsValid(:,2), TipCoordsValid(:,1), 'ro', 'MarkerSize', 6, 'MarkerFaceColor', 'r');
-
-    plot(TipCoordsValid(:,2), TipCoordsValid(:,1), 'r-', 'LineWidth', 1.5);
-
-    t = 1:size(TipCoordsValid,1);
-    ts = linspace(1, size(TipCoordsValid,1), 200);
-    xs = spline(t, TipCoordsValid(:,2), ts);
-    ys = spline(t, TipCoordsValid(:,1), ts);
-    plot(xs, ys, 'b-', 'LineWidth', 2);
+    plot(measX, measY, 'ro', 'MarkerSize', 6, 'MarkerFaceColor', 'r');
+    plot(measX, measY, 'r-', 'LineWidth', 1.5);
+    plot(xDense, yDense, 'b-', 'LineWidth', 2);
 end
 
-%% Punkte mit konstantem euklidischem (Sehnen-)Abstand
-
-N      = size(TipCoordsValid, 1);
-tIdx   = 1:N;
-tDense = linspace(1, N, 2000);                        % dichte Stützstellen
-xDense = spline(tIdx, TipCoordsValid(:,2), tDense);   % x = Spalte
-yDense = spline(tIdx, TipCoordsValid(:,1), tDense);   % y = Zeile
-
-
-% Voraussetzung: dichte, glatte Kurve xDense/yDense (am besten mit pchip, kein Overshoot)
-X = xDense(:);  Y = yDense(:);
-
-d = 5;                 % gewünschter euklidischer Abstand in Pixel
-
-px = X(1);  py = Y(1);    % erster Punkt = Kurvenanfang
-ptsX = px;  ptsY = py;
-i = 1;                    % aktuelles Segment auf der dichten Kurve
-
-while i < numel(X)
-    % vorwärts laufen, bis ein dichter Stützpunkt weiter als d vom Anker liegt
-    while i < numel(X) && hypot(X(i+1)-px, Y(i+1)-py) < d
-        i = i + 1;
-    end
-    if i >= numel(X), break; end   % Kurvenende: kein Punkt mehr im Abstand d
-
-    % auf Segment [i, i+1] den Punkt mit exakt Abstand d (Kreis-Segment-Schnitt)
-    ex = X(i)-px;   ey = Y(i)-py;
-    fx = X(i+1)-X(i); fy = Y(i+1)-Y(i);
-    a = fx^2 + fy^2;
-    b = 2*(ex*fx + ey*fy);
-    c = ex^2 + ey^2 - d^2;
-    t = (-b + sqrt(b^2 - 4*a*c)) / (2*a);   % größere Wurzel = Kreisaustritt (vorwärts)
-
-    px = X(i) + t*fx;
-    py = Y(i) + t*fy;
-    ptsX(end+1,1) = px;
-    ptsY(end+1,1) = py;
+%% Projektion der Messpunkte auf die geglättete Bahn
+if ~isempty(measX)
+    figure(4);
+    hold on; axis ij; axis([1 1280 1 960]); grid on;
+    plot([measX xProj].', [measY yProj].', '-', 'Color', [0.6 0.6 0.6]);   % Messpunkt -> Fußpunkt
+    plot(xDense, yDense, 'b-', 'LineWidth', 1.5);
+    plot(measX, measY, 'ro', 'MarkerSize', 5, 'MarkerFaceColor', 'r');
+    plot(xProj, yProj, 'ko', 'MarkerSize', 4, 'MarkerFaceColor', 'g');
+    plot(xDense(1), yDense(1), 'gs', 'MarkerSize', 10, 'LineWidth', 2);      % 0 %
+    plot(xDense(end), yDense(end), 'rs', 'MarkerSize', 10, 'LineWidth', 2);  % 100 %
+    xlabel('Column (x)'); ylabel('Row (y)');
+    title(sprintf('Projektion auf die geglättete Bahn (L = %.1f px, RMS %.2f px)', L_traj, rmsTraj));
 end
-
-TipCoordsEqui = [ptsY, ptsX];   % [row, col]
-
-% --- Verifikation: alle Sehnenabstände sollten ~d sein ---
-dChord = hypot(diff(ptsX), diff(ptsY));
-fprintf('Sehne: min %.2f  max %.2f  std %.4f  (d = %.2f)\n', ...
-        min(dChord), max(dChord), std(dChord), d);
-
-% --- Plot ---
-figure(4); hold on; axis ij; axis([1 1280 1 960]); grid on;
-plot(xDense, yDense, 'b-', 'LineWidth', 1);
-plot(ptsX, ptsY, 'ko', 'MarkerSize', 6, 'MarkerFaceColor', 'g');
-xlabel('Column (x)'); ylabel('Row (y)');
-title(sprintf('Konstanter euklidischer Abstand d = %.1f px (%d Punkte)', d, numel(ptsX)));
 
 
 %% Fortschritt der Trajektorie über die Temperatur
 
-% --- Referenzkurve (gleiche Abstände) -> 0..1-Parameter ---
-refX = ptsX(:);  refY = ptsY(:);
-sRef = [0; cumsum(hypot(diff(refX), diff(refY)))];
-pRef = sRef / sRef(end);
-
 % --- Messpunkte + Temperatur (+ Zeit), alle in Frame-Reihenfolge, gleich indiziert ---
-validIdx = all(TipCoordinates ~= 0, 2) & ~any(isnan(TipCoordinates), 2);
-measX    = TipCoordinates(validIdx, 2);
-measY    = TipCoordinates(validIdx, 1);
 measTemp = T(validIdx);   measTemp = measTemp(:);   % Temperatur aus Dateiname
 measT    = t_rel(validIdx);
 
-% --- Fortschritt je Messpunkt (nächster Referenzpunkt) ---
-prog = zeros(numel(measX), 1);
-for k = 1:numel(measX)
-    [~, j]  = min((refX - measX(k)).^2 + (refY - measY(k)).^2);
-    prog(k) = pRef(j);
-end
+% --- Fortschritt je Messpunkt = normierte Bogenlänge des Fußpunkts (0..1) ---
+prog = sProj / L_traj;
 
 %Definitionsbereich erweitert:
 low_i = 0;
@@ -900,4 +862,107 @@ function val = objective(p, x, y, xmin, xmax, c1, c2)
         val = 1e12;  return;          % ungueltiger Bereich
     end
     val = sseFixed(x, y, x1, x2, xmin, xmax, c1, c2);
+end
+
+
+%% Lokale Funktion: Trajektorie glätten (Least-Squares-Spline über die Bogenlänge)
+% px, py: gemessene Tip-Positionen in Frame-Reihenfolge (x = Spalte, y = Zeile).
+% Parameter = kumulierte Weglänge der (vorgeglätteten) Messpunkte, nicht die Bildnummer;
+% kubische Least-Squares-Spline wie in kruemung.m (fitSplineLSQ): die Kurve geht
+% NICHT durch jeden Messpunkt, sondern mittelt das Rauschen heraus.
+% Rückgabe: dichte Kurve X/Y, Bogenlänge S entlang der Kurve (0..L), Länge L,
+% mittlerer Abstand Messpunkte <-> Kurve (rms) und Anzahl Knoten.
+function [X, Y, S, L, rms, nKnots] = smoothTrajectory(px, py, knotSpacing, nParamIter)
+    px = px(:);  py = py(:);
+    % Parameter aus leicht vorgeglätteten Positionen (gleitender Mittelwert über
+    % 15 Frames): sonst bläht das Zittern der Spitze (vor/zurück um 1-2 px) die
+    % Weglänge und damit die Knotenzahl auf -> Kurve wird zu wellig.
+    w   = min(15, numel(px));
+    pxs = movmean(px, w);  pys = movmean(py, w);
+    t = [0; cumsum(hypot(diff(pxs), diff(pys)))];
+    if t(end) <= 0
+        error('Die Spitze hat sich nicht bewegt - keine Trajektorie.');
+    end
+    [ppx, ppy, rms] = fitSplineLSQ(t, px, py, knotSpacing, nParamIter);
+    nKnots = numel(ppx.breaks);
+    tD = linspace(ppx.breaks(1), ppx.breaks(end), 2000);
+    X = ppval(ppx, tD).';
+    Y = ppval(ppy, tD).';
+    S = [0; cumsum(hypot(diff(X), diff(Y)))];   % Bogenlänge entlang der Kurve [px]
+    L = S(end);
+end
+
+
+%% Lokale Funktion: Punkte exakt auf die dichte Kurve projizieren
+% Für jeden Punkt (qx, qy) wird der nächste Punkt auf dem Polygonzug X/Y
+% gesucht (nächster Stützpunkt, dann exakte Projektion auf die beiden
+% angrenzenden Segmente). sProj = Bogenlänge bis zum Fußpunkt [px],
+% xP/yP = Fußpunkt, dist = Abstand Punkt <-> Kurve [px].
+function [sProj, xP, yP, dist] = projectOntoCurve(X, Y, S, qx, qy)
+    n = numel(qx);
+    sProj = nan(n, 1);  xP = nan(n, 1);  yP = nan(n, 1);  dist = nan(n, 1);
+    nP = numel(X);
+    for k = 1:n
+        [~, j] = min((X - qx(k)).^2 + (Y - qy(k)).^2);
+        best = Inf;
+        for i = max(1, j-1):min(nP-1, j)          % Segmente [i, i+1] um den Stützpunkt
+            dx = X(i+1) - X(i);  dy = Y(i+1) - Y(i);
+            l2 = dx^2 + dy^2;
+            if l2 > 0
+                u = ((qx(k) - X(i))*dx + (qy(k) - Y(i))*dy) / l2;
+                u = min(max(u, 0), 1);
+            else
+                u = 0;
+            end
+            fx = X(i) + u*dx;  fy = Y(i) + u*dy;
+            dd = hypot(qx(k) - fx, qy(k) - fy);
+            if dd < best
+                best = dd;
+                sProj(k) = S(i) + u * (S(i+1) - S(i));
+                xP(k) = fx;  yP(k) = fy;  dist(k) = dd;
+            end
+        end
+    end
+end
+
+
+%% Lokale Funktion: kubische Least-Squares-Spline (identisch zu kruemung.m)
+% Parametrische Kurve S(t) = [Sx(t), Sy(t)], Knoten gleichmäßig im Abstand
+% ~knotSpacing; Koeffizienten minimieren sum_i |P_i - S(t_i)|^2. Mit
+% nParamIter > 0 wird t_i auf den Fußpunkt korrigiert und neu gefittet.
+function [ppx, ppy, rms] = fitSplineLSQ(t, x, y, knotSpacing, nParamIter)
+    t = t(:); x = x(:); y = y(:);
+
+    nKnots = max(4, round((t(end) - t(1)) / knotSpacing) + 1);
+    nKnots = min(nKnots, numel(t));          % nie mehr Knoten als Datenpunkte
+    knots  = linspace(t(1), t(end), nKnots);
+
+    ppBasis = spline(knots, eye(nKnots));
+
+    for it = 0:nParamIter
+        B   = reshape(ppval(ppBasis, t.'), nKnots, []).';   % numel(t) x nKnots
+        ppx = spline(knots, (B \ x).');
+        ppy = spline(knots, (B \ y).');
+
+        ex = x - ppval(ppx, t);
+        ey = y - ppval(ppy, t);
+        if it == nParamIter
+            break
+        end
+
+        dx = ppval(ppDeriv(ppx), t);
+        dy = ppval(ppDeriv(ppy), t);
+        t  = t + (ex.*dx + ey.*dy) ./ (dx.^2 + dy.^2);
+        t  = min(max(t, knots(1)), knots(end));
+    end
+
+    rms = sqrt(mean(ex.^2 + ey.^2));
+end
+
+
+%% Lokale Funktion: exakte Ableitung einer stückweisen Polynomfunktion (pp-Form)
+function dpp = ppDeriv(pp)
+    [breaks, coefs, ~, order, dim] = unmkpp(pp);
+    dcoefs = coefs(:, 1:order-1) .* (order-1:-1:1);
+    dpp = mkpp(breaks, dcoefs, dim);
 end
