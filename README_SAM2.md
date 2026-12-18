@@ -11,6 +11,8 @@ Aufnahmen nicht. Stattdessen segmentiert das **Segment Anything Model 2
    Bilderordner).
 2. **MATLAB**: `kruemung_jinhan.m` (Video) bzw. `kruemung.m` (Bilderordner)
    lädt diese Masken und macht wie gewohnt Skelettierung + Krümmungsberechnung.
+   `tip_track_matching_spline.m` (Bilderordner) nutzt dieselben Masken für das
+   Tip-Tracking (statt der früheren Binarisierung mit festem Schwellwert).
 
 ---
 

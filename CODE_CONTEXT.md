@@ -23,7 +23,8 @@ Das Repository enthält die **Bildauswertungs- / Tracking-Skripte**
   Bilderordner mit As/Af-CSV: `tip_track_matching_spline_batch.m`), `cochlea_model_tracking2.m`
   (MP4), `create_trajectory.m` (Referenztrajektorie).
 - **SAM-2-Segmentierung (Python):** `segment_wire_sam2.py` + `README_SAM2.md`
-  (erzeugen die Drahtmasken für `kruemung.m`/`kruemung_jinhan.m`).
+  (erzeugen die Drahtmasken für `kruemung.m`/`kruemung_jinhan.m`/
+  `tip_track_matching_spline.m`).
 
 (`cochlea_model_tracking.m`, der Vorläufer von `cochlea_model_tracking2.m`
 mit manueller Tip-Zuweisung per Suchradius/Klick-Korrektur, wurde gelöscht;
@@ -65,8 +66,10 @@ Cochlea-Elektrode beim Einführen ins Cochleamodell.
   (Segment Anything Model 2, Meta) den Draht **einmalig** pro Video bzw.
   Bilderordner und legt die Masken als PNGs in `<name>_sam2_masks\frame_%05d.png`
   ab (1-basiert, alphabetisch sortiert = identisch zur `imageDatastore`-/
-  Frame-Reihenfolge in MATLAB). `kruemung.m` (JPG-Ordner) und `kruemung_jinhan.m`
-  (AVI) **laden** diese Masken dann, statt selbst zu binarisieren. Einrichtung
+  Frame-Reihenfolge in MATLAB). `kruemung.m` und `tip_track_matching_spline.m`
+  (JPG-Ordner) sowie `kruemung_jinhan.m` (AVI) **laden** diese Masken dann, statt
+  selbst zu binarisieren (`tip_track_matching_spline.m` invertiert die Maske,
+  damit die Tracking-Konvention Draht = 0 erhalten bleibt). Einrichtung
   und Bedienung: siehe `README_SAM2.md`.
 - **Tracking-Pipeline (nur `kruemung.m`/`tip_track_matching_spline.m`):** feste
   Workspace-Maske (Rechteck) + runde Tip-Suchmaske → größte zusammenhängende
@@ -376,7 +379,10 @@ Fortschritt entlang der Trajektorie **über die Temperatur** (Formgedächtnis-
 Aktivierung).
 
 **Ablauf:**
-1. JPG-Ordner wählen, Graustufen + `medfilt2`, Binarisierung (`level=0.55`).
+1. JPG-Ordner wählen, SAM-2-Masken aus `<ordner>_sam2_masks` laden (Anzahl muss
+   zur Bildanzahl passen) und invertieren (Draht = 0); Graustufen + `medfilt2`
+   nur noch zur Anzeige. (Früher: Binarisierung mit `level=0.55`; die Batch-
+   Variante `tip_track_matching_spline_batch.m` binarisiert weiterhin so.)
 2. Trajektorie laden oder neu (`tip_trajectory.mat` enthält
    `TipCoordinates`, `T`, `t_rel`).
 3. Manuelle Maskenerzeugung: Workspace-Rechteck (`drawrectangle`) + Tip-Klick

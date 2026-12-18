@@ -1,10 +1,19 @@
 % Function:
 % 1. Select a folder (with default path)
 % 2. Read all JPG images using imageDatastore
-% 3. Convert to grayscale on-the-fly
-% 4. Store into a structure array (without storing RGB images)
-% 5. Display the first image
-% 6. Display elapsed time
+% 3. Convert to grayscale on-the-fly (nur zur Anzeige)
+% 4. Segmentierung: vorberechnete SAM-2-Maske je Bild laden (statt Binarisierung)
+% 5. Store into a structure array (without storing RGB images)
+%
+% WICHTIG - zweistufiger Workflow (wie kruemung.m):
+%   Schritt 1 (einmal pro Bilderordner, Python):
+%       python segment_wire_sam2.py
+%     -> Button "Bilderordner (.jpg)" waehlen, den Ordner auswaehlen; die
+%        Masken werden als <ordnername>_sam2_masks\frame_00001.png, ...
+%        NEBEN dem Bilderordner gespeichert (frame_00001.png = 1. Bild in
+%        alphabetischer Reihenfolge = Reihenfolge des imageDatastore).
+%        Einrichtung/Details: siehe README_SAM2.md
+%   Schritt 2: dieses Skript ausführen (lädt die PNGs statt zu binarisieren).
 
 clear; clc; close all;
 
@@ -15,6 +24,17 @@ if ImgPath == 0
     error('No folder selected');
 end
 
+%% 1b. SAM-2-Masken prüfen (müssen vorab mit segment_wire_sam2.py erzeugt sein)
+[parentDir, imgFolderName] = fileparts(ImgPath);
+maskDir = fullfile(parentDir, [imgFolderName '_sam2_masks']);
+if ~isfolder(maskDir)
+    error(['Keine SAM-2-Masken gefunden: %s\n' ...
+           'Bitte zuerst das Python-Skript ausführen:\n' ...
+           '    python segment_wire_sam2.py\n' ...
+           'dort "Bilderordner (.jpg)" wählen und diesen Ordner auswählen ' ...
+           '(siehe README_SAM2.md).'], maskDir);
+end
+
 %% Start timing
 % tic
 
@@ -23,6 +43,14 @@ imds = imageDatastore(fullfile(ImgPath, '*.jpg'));
 
 % Get number of images
 ImageNummax = numel(imds.Files);
+
+% Maskenanzahl muss exakt zur Bildanzahl passen (sonst falsche Zuordnung)
+maskListing = dir(fullfile(maskDir, 'frame_*.png'));
+if numel(maskListing) ~= ImageNummax
+    error(['Maskenanzahl (%d) passt nicht zur Bildanzahl (%d) in %s.\n' ...
+           'Bitte segment_wire_sam2.py für diesen Ordner erneut ausführen.'], ...
+        numel(maskListing), ImageNummax, maskDir);
+end
 
 % --- Temperaturen und Zeitstempel aus den Dateinamen lesen ---
 % Dateiname-Format: yyyyMMdd_HHmmss_..._<Temperatur mit '-' statt '.'>.jpg
@@ -65,15 +93,21 @@ for n = 1:kMax
     % Apply median filter (3x3 window)
     grayImgFiltered = medfilt2(grayImg, [3 3]);
 
-    % Binarize image (threshold)
-    level = 0.55; %[0,1]
-    bwImg = imbinarize(grayImgFiltered, level);
+    % --- SAM-2-Segmentierung laden (statt Binarisierung mit festem Schwellwert) ---
+    % PNG-Maske: weiß = Draht. Das Tracking unten erwartet die Konvention der
+    % früheren Binarisierung (Draht SCHWARZ = 0, Hintergrund weiß = 1),
+    % deshalb wird die Maske invertiert. Zuordnung über die Position n:
+    % imds.Files ist alphabetisch sortiert - identisch zum Python-Skript.
+    maskFile = fullfile(maskDir, sprintf('frame_%05d.png', n));
+    wireMask = imread(maskFile) > 0;
+    if ndims(wireMask) == 3, wireMask = any(wireMask, 3); end
+    bwImg = ~wireMask;                       % Draht = 0 (schwarz), Hintergrund = 1
 
     % Save into structure array
     [~, name, ext] = fileparts(imds.Files{n});
     ImageData(n).name = [name, ext];         % File name
     ImageData(n).gray = grayImgFiltered;     % Grayscale + median filtered image
-    ImageData(n).bw = bwImg;                 % Binarized image
+    ImageData(n).bw = bwImg;                 % SAM-2-Maske (invertiert: Draht = 0)
     ImageData(n).path = imds.Files{n};       % Full path
 end
 

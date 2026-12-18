@@ -22,15 +22,29 @@ die **Drahtspitze** von Bild zu Bild:
 
 | Was | Details |
 |---|---|
-| Software | MATLAB mit Image Processing Toolbox. Ein Python-Schritt ist **nicht** nötig: Das Programm binarisiert die Bilder selbst. |
+| Software | MATLAB mit Image Processing Toolbox; für Schritt 0 zusätzlich Python mit SAM 2 (Einrichtung siehe `README_SAM2.md`) |
 | Bilderordner | Ein Ordner mit allen `.jpg`-Bildern **einer** Messung |
 | Dateinamen | Format `JJJJMMTT_hhmmss_…_<Temperatur>.jpg`, z. B. `20250917_122541_03-5.jpg`. Datum/Uhrzeit stehen vorne, die Temperatur steht hinten mit `-` statt Komma. |
-| Bildaufbau | Dunkler Draht vor hellem Hintergrund (Schwellwert 0,55). Die Trajektorien-Plots sind auf 1280 × 960 px ausgelegt. |
+| Segmentierung | Vorher mit `segment_wire_sam2.py` erzeugt (siehe Schritt 0). Neben dem Bilderordner muss der Ordner `<Bilderordner>_sam2_masks` liegen, mit **genau so vielen Masken wie Bildern**. Das sind dieselben Masken wie für `kruemung.m`, ein Bilderordner muss also nur einmal segmentiert werden. |
+| Bildgröße | Die Trajektorien-Plots sind auf 1280 × 960 px ausgelegt. |
 
 ---
 
 ## 3. Bedienung Schritt für Schritt
 
+**Schritt 0 – Segmentierung (einmal pro Bilderordner, Python)**
+1. Python-Umgebung aktivieren und `python segment_wire_sam2.py` starten.
+2. „Bilderordner (.jpg)“ wählen, dann „Ein Bilderordner“ oder „Mehrere Bilderordner“.
+3. Im angezeigten Bild (standardmäßig das 10. Bild):
+   - **Linksklick** auf den Draht (grünes +).
+   - **Rechtsklick** auf Bereiche, die *nicht* dazugehören (rotes x).
+   - **Enter** zum Bestätigen.
+4. SAM 2 segmentiert alle Bilder automatisch. Das Ergebnis landet als
+   Schwarz-Weiß-Bilder (weiß = Draht) im Ordner `<Bilderordner>_sam2_masks`.
+
+Wurde der Ordner schon für `kruemung.m` segmentiert, entfällt Schritt 0.
+
+**Schritt 1 – Auswertung (MATLAB)**
 1. `tip_track_matching_spline.m` öffnen und mit **Run (F5)** starten.
 2. Im Dialog den **Bilderordner** auswählen.
 3. **Gibt es für den Ordner schon eine gespeicherte Tip-Zuweisung**
@@ -38,7 +52,7 @@ die **Drahtspitze** von Bild zu Bild:
    - **„Alte verwenden“**: Es geht direkt zu den Ergebnissen (Schritt 8), ohne erneutes Klicken.
    - **„Neu zuweisen“**: Es geht weiter mit Schritt 4.
 4. **Arbeitsbereich festlegen:**
-   - Das erste Bild erscheint schwarz-weiß.
+   - Die Maske des ersten Bildes erscheint (Draht schwarz, Hintergrund weiß).
    - Ein **Rechteck** um den Bereich ziehen, in dem sich die Spitze bewegt (rot).
    - Zum Bestätigen **in das Rechteck doppelklicken**.
 5. **Spitze anklicken:** Einmal mit **Linksklick auf die Drahtspitze**
@@ -62,9 +76,11 @@ die **Drahtspitze** von Bild zu Bild:
    - Aus den Dateinamen werden Temperatur und Uhrzeit gelesen.
    - Verwendet werden nur die Bilder **bis zur höchsten Temperatur**.
    - Die Abkühlbilder danach werden ignoriert. Die Konsole meldet, wie viele das sind.
-2. **Binarisierung:** Jedes Bild wird in Graustufen umgewandelt, leicht
-   geglättet (Medianfilter) und mit einem festen Schwellwert in Schwarz/Weiß
-   umgewandelt. Der Draht ist danach schwarz.
+2. **Segmentierung:**
+   - Für jedes Bild wird die passende SAM-2-Maske aus `<Bilderordner>_sam2_masks` geladen.
+   - Die Zuordnung läuft über die Reihenfolge: Bild 1 gehört zu `frame_00001.png` und so weiter.
+   - Einen Schwellwert, der zur Beleuchtung passen muss, gibt es nicht mehr.
+   - Das Graustufenbild wird nur noch zur Anzeige im Kontrollfenster benutzt.
 3. **Spitze suchen:**
    - Gesucht wird nur im Rechteck **und** im grünen Suchkreis
      (Radius 25 px) um die Spitze des vorherigen Bildes.
@@ -120,7 +136,6 @@ die **Drahtspitze** von Bild zu Bild:
 
 | Parameter | Standard | Bedeutung |
 |---|---|---|
-| `level` | 0,55 | Schwellwert der Binarisierung (0 … 1) |
 | `tipRadius` | 25 | Radius des Suchkreises um die Spitze [px] |
 | `curvatureThreshold` | 0,06 | Ab dieser Krümmungsänderung zum Vorbild wird nach einem Klick gefragt |
 | `d` | 5 | Abstand der Punkte auf der Referenzbahn [px] |
@@ -132,9 +147,11 @@ die **Drahtspitze** von Bild zu Bild:
 
 | Meldung / Problem | Ursache und Lösung |
 |---|---|
+| „Keine SAM-2-Masken gefunden“ | Schritt 0 fehlt, oder es wurde der falsche Ordner gewählt. Masken mit `segment_wire_sam2.py` erzeugen. |
+| „Maskenanzahl passt nicht zur Bildanzahl“ | Bilder wurden nach dem Segmentieren hinzugefügt oder entfernt. Segmentierung neu laufen lassen. |
 | Rechteck lässt sich nicht bestätigen | **Doppelklick in das Rechteck** ist nötig, ein einfacher Klick reicht nicht. |
 | Klicks oder Buttons reagieren nicht | Meist hängt ein unsichtbarer Dialog aus einem früheren Lauf. MATLAB neu starten. |
-| Programm fragt sehr oft nach einem Klick | Die Spitze bewegt sich stark oder die Binarisierung ist schlecht. `level` anpassen, bei häufigen Krümmungs-Meldungen `curvatureThreshold` erhöhen. |
+| Programm fragt sehr oft nach einem Klick | Die Spitze bewegt sich stark, oder die Segmentierung ist in einigen Bildern schlecht. Masken prüfen und den Ordner gegebenenfalls mit zusätzlichen Klicks in `segment_wire_sam2.py` neu segmentieren. Bei häufigen Krümmungs-Meldungen `curvatureThreshold` erhöhen. |
 | Fortschrittskurve springt | Einzelne Spitzen sind falsch. Mit „Neu zuweisen“ starten und im Kontrollfenster korrigieren. |
 | Weniger Bilder ausgewertet als im Ordner | Gewollt: Nur der Aufwärmvorgang bis zur höchsten Temperatur wird verwendet. |
 
@@ -143,7 +160,8 @@ die **Drahtspitze** von Bild zu Bild:
 ## 8. Varianten im Repository
 
 - **`tip_track_matching_spline_batch.m`**: wie oben, aber für einen
-  Überordner mit mehreren Bilderordnern.
+  Überordner mit mehreren Bilderordnern. **Achtung:** Diese Variante
+  binarisiert noch mit festem Schwellwert (`level = 0.55`) statt die SAM-2-Masken zu verwenden.
   - Es gibt je Bilderordner einen Plot.
   - As/Af aller Ordner werden als CSV gespeichert, mit den Spalten Bilderordner, As und Af.
   - Ob alte Trajektorien verwendet werden, wird einmal am Anfang gefragt.
